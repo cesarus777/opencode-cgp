@@ -218,10 +218,36 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
   let stopped = false,
     streamGap = false,
     persistenceHealthy = true;
-  let work = Promise.resolve();
-  const serialized = (task: () => Promise<void>) => {
-    const next = work.then(task);
-    work = next.catch(() => {});
+  // At most one full checkpoint in flight and one dirty successor. Capture
+  // durable sequences together with totals only when the writer is ready.
+  let dirty = false;
+  let writing: Promise<void> | undefined;
+  function checkpointPerformance() {
+    dirty = true;
+    return (writing ??= (async () => {
+      try {
+        do {
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          dirty = false;
+          await persistPerformance();
+        } while (dirty);
+      } finally {
+        writing = undefined;
+      }
+    })());
+  }
+  const work = new Map<string, Promise<void>>();
+  const serialized = <T>(id: string, task: () => Promise<T>) => {
+    const next = (work.get(id) ?? Promise.resolve()).then(task);
+    const tail = next
+      .then(
+        () => {},
+        () => {},
+      )
+      .finally(() => {
+        if (work.get(id) === tail) work.delete(id);
+      });
+    work.set(id, tail);
     return next;
   };
   const requests = new Map<
@@ -334,123 +360,129 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
   // Snapshot reads may discover sessions that have been idle since installation.
   // Only restore scalar usage; a read must never evaluate policy or admit work.
   const usageReads = new Map<string, number>();
-  prepareRead = (ids, signal) =>
-    serialized(async () => {
-      if (stopped || signal.aborted || !ctx.session.context || !ids.length)
-        return;
-      const readSignal = AbortSignal.any([
-        signal,
-        controller.signal,
-        AbortSignal.timeout(5000),
-      ]);
-      for (const id of ids) {
-        if (readSignal.aborted) break;
-        const existing = activeMonitor.sessions.get(id);
-        if (
-          existing?.usage.current ||
-          existing?.active ||
-          (existing?.usage.modelRequests ?? 0) > 0 ||
-          recoveries.has(id)
-        )
-          continue;
-        if (
-          existing &&
-          (existing.compaction.phase !== "idle" ||
-            existing.compaction.lastAttempt !== undefined ||
-            existing.compaction.lastCompleted !== undefined ||
-            existing.compaction.failures > 0)
-        )
-          continue;
-        if (Date.now() - (usageReads.get(id) ?? 0) < 30000) continue;
-        // Bound negative lookups as well as resident session bookkeeping.
-        if (usageReads.size >= config.safety.maxSessions) {
-          const oldest = usageReads.keys().next().value;
-          if (oldest !== undefined) usageReads.delete(oldest);
-        }
-        usageReads.set(id, Date.now());
-        try {
-          const info = await ctx.session.get(
-            { sessionID: id },
-            { signal: readSignal },
-          );
-          if (info.location.directory !== ctx.location.directory) continue;
-          const messages = await ctx.session.context(
-            { sessionID: id },
-            { signal: readSignal },
-          );
-          // Match native usage selection: exclude reverted messages and everything
-          // at/before the last completed compaction. Do not fall back to session totals.
-          const boundary = info.revert?.messageID;
-          const end = boundary
-            ? messages.findIndex((m) => m.id === boundary)
-            : messages.length;
-          if (end < 0) continue;
-          const compacted = messages.findLastIndex(
-            (m, index) =>
-              index < end &&
-              m.type === "compaction" &&
-              m.status === "completed",
-          );
-          const message = messages.findLast(
-            (m, index) =>
-              index > compacted &&
-              index < end &&
-              m.type === "assistant" &&
-              m.tokens !== undefined,
-          );
-          if (message?.type !== "assistant" || !message.tokens) continue;
-          const tokens = promptTokens(message.tokens);
-          const model = `${message.model.providerID}/${message.model.id}`;
-          const at = message.time.completed ?? message.time.streamed;
+  prepareRead = async (ids, signal) => {
+    if (stopped || signal.aborted || !ctx.session.context || !ids.length)
+      return;
+    const readSignal = AbortSignal.any([
+      signal,
+      controller.signal,
+      AbortSignal.timeout(5000),
+    ]);
+    await Promise.all(
+      ids.map((id) =>
+        serialized(id, async () => {
+          if (readSignal.aborted || !ctx.session.context) return;
+          const existing = activeMonitor.sessions.get(id);
           if (
-            tokens === undefined ||
-            at === undefined ||
-            !Number.isFinite(at) ||
-            at < 0 ||
-            at > Date.now()
+            existing?.usage.current ||
+            existing?.active ||
+            (existing?.usage.modelRequests ?? 0) > 0 ||
+            recoveries.has(id)
           )
-            continue;
+            return;
           if (
-            info.model &&
-            model !== `${info.model.providerID}/${info.model.id}`
+            existing &&
+            (existing.compaction.phase !== "idle" ||
+              existing.compaction.lastAttempt !== undefined ||
+              existing.compaction.lastCompleted !== undefined ||
+              existing.compaction.failures > 0)
           )
-            continue;
-          await refreshModels(!models.has(model), readSignal);
-          const s = await discover(id, readSignal);
-          if (
-            !s ||
-            (s.model && s.model !== model) ||
-            s.usage.current ||
-            readSignal.aborted
-          )
-            continue;
-          // Sessions using defaults may have no explicit selection. The stored
-          // assistant still identifies the model that produced this measurement.
-          activeMonitor.touch({ sessionId: id, model }, models.get(model));
-          s.usage.current = {
-            tokens,
-            at,
-            model,
-            provenance: "provider-normalized",
-            confidence: "reported",
-            scope: "completed-request",
-            requestId: message.id,
-          };
-          s.usage.peak = Math.max(s.usage.peak, tokens);
-          store.mark(id);
-        } catch {
-          // Missing sessions or usage leave an explicit unknown; never expose content/errors.
-        }
-      }
-    });
+            return;
+          if (Date.now() - (usageReads.get(id) ?? 0) < 30000) return;
+          // Bound negative lookups as well as resident session bookkeeping.
+          if (usageReads.size >= config.safety.maxSessions) {
+            const oldest = usageReads.keys().next().value;
+            if (oldest !== undefined) usageReads.delete(oldest);
+          }
+          usageReads.set(id, Date.now());
+          try {
+            const info = await ctx.session.get(
+              { sessionID: id },
+              { signal: readSignal },
+            );
+            if (info.location.directory !== ctx.location.directory) return;
+            const messages = await ctx.session.context(
+              { sessionID: id },
+              { signal: readSignal },
+            );
+            // Match native usage selection: exclude reverted messages and everything
+            // at/before the last completed compaction. Do not fall back to session totals.
+            const boundary = info.revert?.messageID;
+            const end = boundary
+              ? messages.findIndex((m) => m.id === boundary)
+              : messages.length;
+            if (end < 0) return;
+            const compacted = messages.findLastIndex(
+              (m, index) =>
+                index < end &&
+                m.type === "compaction" &&
+                m.status === "completed",
+            );
+            const message = messages.findLast(
+              (m, index) =>
+                index > compacted &&
+                index < end &&
+                m.type === "assistant" &&
+                m.tokens !== undefined,
+            );
+            if (message?.type !== "assistant" || !message.tokens) return;
+            const tokens = promptTokens(message.tokens);
+            const model = `${message.model.providerID}/${message.model.id}`;
+            const at = message.time.completed ?? message.time.streamed;
+            if (
+              tokens === undefined ||
+              at === undefined ||
+              !Number.isFinite(at) ||
+              at < 0 ||
+              at > Date.now()
+            )
+              return;
+            if (
+              info.model &&
+              model !== `${info.model.providerID}/${info.model.id}`
+            )
+              return;
+            await refreshModels(!models.has(model), readSignal);
+            const s = await discover(id, readSignal);
+            if (
+              !s ||
+              (s.model && s.model !== model) ||
+              s.usage.current ||
+              readSignal.aborted
+            )
+              return;
+            // Sessions using defaults may have no explicit selection. The stored
+            // assistant still identifies the model that produced this measurement.
+            activeMonitor.touch({ sessionId: id, model }, models.get(model));
+            s.usage.current = {
+              tokens,
+              at,
+              model,
+              provenance: "provider-normalized",
+              confidence: "reported",
+              scope: "completed-request",
+              requestId: message.id,
+            };
+            s.usage.peak = Math.max(s.usage.peak, tokens);
+            store.mark(id);
+          } catch {
+            // Missing sessions or usage leave an explicit unknown; never expose content/errors.
+          }
+        }),
+      ),
+    );
+  };
   let models = new Map<string, ModelLimits>(),
     modelAt = 0,
     modelRetryAt = 0,
     modelRetryMs = 1000;
-  async function refreshModels(
-    retryMissing = false,
-    signal = controller.signal,
-  ) {
+  let refreshing: Promise<void> | undefined;
+  function refreshModels(retryMissing = false, signal = controller.signal) {
+    return (refreshing ??= loadModels(retryMissing, signal).finally(() => {
+      refreshing = undefined;
+    }));
+  }
+  async function loadModels(retryMissing = false, signal = controller.signal) {
     const now = Date.now();
     if (now - modelAt < 60000 && (!retryMissing || now < modelRetryAt)) return;
     modelAt = now;
@@ -549,6 +581,7 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
     string,
     { identity: Identity; at: number; estimate?: number }
   >();
+  const queuedHooks = new Set<string>();
   let draining = false;
   async function drainHooks() {
     if (stopped) return;
@@ -560,39 +593,50 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
           (s) => s.model !== undefined && !models.has(s.model),
         ),
       );
-      for (const [id, h] of pending) {
-        pending.delete(id);
-        try {
-          const s = activeMonitor.sessions.get(id) ?? (await discover(id));
-          if (!s) continue;
-          if (
-            h.at <=
-            Math.max(s.lastExecutionEnd ?? 0, s.compaction.lastCompleted ?? 0)
-          )
-            continue;
-          activeMonitor.touch(
-            h.identity,
-            h.identity.model ? models.get(h.identity.model) : undefined,
-          );
-          s.active = true;
-          if (
-            (!s.usage.current ||
-              Date.now() - s.usage.current.at > config.safety.staleMs) &&
-            h.estimate !== undefined &&
-            s.model
-          )
-            activeMonitor.measure(s, {
-              tokens: h.estimate,
-              at: h.at,
-              model: s.model,
-              confidence: "approximate",
-              provenance: "serialized-estimate",
-              scope: "prepared-request",
+      if (stopped) return;
+      for (const id of pending.keys()) {
+        if (queuedHooks.has(id)) continue;
+        queuedHooks.add(id);
+        void serialized(id, async () => {
+          queuedHooks.delete(id);
+          const h = pending.get(id);
+          if (stopped || !h) return;
+          pending.delete(id);
+          try {
+            const s = activeMonitor.sessions.get(id) ?? (await discover(id));
+            if (!s) return;
+            if (
+              h.at <=
+              Math.max(s.lastExecutionEnd ?? 0, s.compaction.lastCompleted ?? 0)
+            )
+              return;
+            activeMonitor.touch(
+              h.identity,
+              h.identity.model ? models.get(h.identity.model) : undefined,
+            );
+            s.active = true;
+            if (
+              (!s.usage.current ||
+                Date.now() - s.usage.current.at > config.safety.staleMs) &&
+              h.estimate !== undefined &&
+              s.model
+            )
+              activeMonitor.measure(s, {
+                tokens: h.estimate,
+                at: h.at,
+                model: s.model,
+                confidence: "approximate",
+                provenance: "serialized-estimate",
+                scope: "prepared-request",
+              });
+            else activeMonitor.evaluate(s);
+          } catch {
+            sink.emit({
+              time: Date.now(),
+              type: "session-observation-failed",
             });
-          else activeMonitor.evaluate(s);
-        } catch {
-          sink.emit({ time: Date.now(), type: "session-observation-failed" });
-        }
+          }
+        });
       }
     } finally {
       draining = false;
@@ -627,7 +671,7 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
         protectedChecks.delete(id);
         const completionId =
           activeMonitor.sessions.get(id)?.compaction.verification?.completionId;
-        void serialized(async () => {
+        void serialized(id, async () => {
           const s = activeMonitor.sessions.get(id),
             v = s?.compaction.verification;
           if (
@@ -659,7 +703,7 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
     registrations.push(await ctx.session.hook("context", hook));
     registrations.push(
       await ctx.session.hook("compaction", async (e) => {
-        await serialized(async () => {
+        await serialized(e.sessionID, async () => {
           const s =
             activeMonitor.sessions.get(e.sessionID) ??
             (await discover(e.sessionID).catch(() => {
@@ -786,7 +830,7 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
       recordPerformance(id, "terminal", "session.deleted");
       performance.remove(id);
       performanceResidents.delete(id);
-      await persistPerformance();
+      void checkpointPerformance();
       store.remove(id);
       requests.delete(id);
       preservation.delete(id);
@@ -794,8 +838,7 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
       warningEvents.delete(id);
       activeMonitor.remove(id);
       recoveries.delete(id);
-      await persist();
-      return;
+      return { persisted: persist() };
     }
     await refreshModels();
     // O(1) session metadata/totals lookup, never a full transcript scan.
@@ -976,9 +1019,9 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
             : "lifecycle",
         event.type,
       );
-      await persistPerformance();
+      void checkpointPerformance();
     }
-    await persist();
+    return { persisted: persist() };
   }
   let lastPerformanceSample = 0,
     lastHistorySample = 0;
@@ -990,7 +1033,7 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
     ) {
       lastPerformanceSample = now;
       for (const id of performanceResidents) {
-        store.mark(id);
+        store.sample(id);
         const snapshot = performance.snapshot(id);
         if (
           now - lastHistorySample >= 1000 &&
@@ -1004,38 +1047,59 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
     store.flush();
     if (draining || stopped) return;
     draining = true;
-    void serialized(async () => {
-      await drainHooks();
-      activeMonitor.cleanup();
-      if (
-        activeMonitor.sessions.size + recoveries.size <
-        config.safety.maxSessions
-      )
-        store.recover("capacity-exceeded");
-      for (const id of performanceResidents)
-        if (!activeMonitor.sessions.has(id)) {
-          performance.remove(id);
-          performanceResidents.delete(id);
-        }
-      for (const id of requests.keys())
-        if (!activeMonitor.sessions.has(id)) requests.delete(id);
-      for (const map of [preservation, protectedChecks, warningEvents])
-        for (const id of map.keys())
-          if (!activeMonitor.sessions.has(id)) map.delete(id);
-    }).catch(() => {
-      draining = false;
-    });
+    void drainHooks()
+      .then(() => {
+        activeMonitor.cleanup();
+        if (
+          activeMonitor.sessions.size + recoveries.size <
+          config.safety.maxSessions
+        )
+          store.recover("capacity-exceeded");
+        for (const id of performanceResidents)
+          if (!activeMonitor.sessions.has(id)) {
+            performance.remove(id);
+            performanceResidents.delete(id);
+          }
+        for (const id of requests.keys())
+          if (!activeMonitor.sessions.has(id)) requests.delete(id);
+        for (const map of [preservation, protectedChecks, warningEvents])
+          for (const id of map.keys())
+            if (!activeMonitor.sessions.has(id)) map.delete(id);
+      })
+      .catch(() => {
+        draining = false;
+      });
   }, 100);
   timer.unref();
   // Stream reconnection cannot replay missed lifecycle evidence. Freeze enforcement on a gap.
+  const inFlight = new Set<Promise<void>>();
   const events = (async () => {
     while (!stopped) {
+      const subscription = new AbortController();
       try {
         for await (const event of ctx.event.subscribe({
-          signal: controller.signal,
+          signal: AbortSignal.any([controller.signal, subscription.signal]),
         })) {
-          if (stopped) break;
-          await serialized(() => handle(event));
+          if (stopped || subscription.signal.aborted) break;
+          if (
+            !("sessionID" in event.data) ||
+            typeof event.data.sessionID !== "string"
+          )
+            continue;
+          // Bound pending writes as well as handlers, but let the session
+          // process deltas while the ordered safety writer drains.
+          const task = serialized(event.data.sessionID, () => handle(event))
+            .then((result) => result?.persisted)
+            .catch(() => {
+              streamGap = true;
+              scheduler.stop();
+              subscription.abort();
+            })
+            .finally(() => {
+              inFlight.delete(task);
+            });
+          inFlight.add(task);
+          if (inFlight.size >= 256) await Promise.race(inFlight);
         }
       } catch {
         /* Stream errors and normal unexpected EOF both invalidate observation continuity. */
@@ -1049,6 +1113,7 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
           detail:
             "Enforcement suspended until reload; measurements may be incomplete",
         });
+        await Promise.all(work.values());
         performance.gap();
         for (const s of activeMonitor.sessions.values()) {
           const v = s.compaction.verification;
@@ -1066,7 +1131,8 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
           store.mark(id);
           recordPerformance(id, "gap", "event-stream-gap");
         }
-        await persistPerformance();
+        await checkpointPerformance();
+        if (stopped) break;
         await new Promise<void>((resolve) => {
           const finish = () => {
             clearTimeout(t);
@@ -1106,10 +1172,10 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
     if (disposed.some((r) => r.status === "rejected"))
       sink.emit({ time: Date.now(), type: "registration-cleanup-failed" });
     await events;
-    await work;
+    await Promise.all(work.values());
     await scheduler.flush();
     await persist();
-    await persistPerformance();
+    await checkpointPerformance();
     await history.flush();
     await stopSnapshots();
     await disk.flush();

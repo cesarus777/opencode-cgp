@@ -144,3 +144,42 @@ test("bounded queues expose dropped samples and failed storage is isolated", asy
     expect(failed.health().unavailable).toBe(true);
     expect(reports).toContain("history-unavailable");
   }));
+
+test("one burst invalidates once and a later batch reconciles external growth and expiry", async () =>
+  fixture(async (path) => {
+    let now = 1000;
+    const changed: string[] = [];
+    const h = new PerformanceHistory(
+      path,
+      { enabled: true, retentionDays: 1, maxBytes: 16384 },
+      () => now,
+      () => {},
+      (name) => changed.push(name),
+    );
+    const emit = (id: number) =>
+      h.emit({
+        schema: 1,
+        time: now,
+        recordId: String(id),
+        type: "sample",
+        sessionId: "root",
+      });
+    for (let i = 0; i < 100; i++) emit(i);
+    await h.flush();
+    expect(changed).toHaveLength(1);
+    expect((await readPerformanceHistory(path)).records).toHaveLength(100);
+    const first = changed[0]!;
+    await appendFile(join(path, first), "x".repeat(16384));
+    now++;
+    emit(100);
+    await h.flush();
+    expect(changed[1]).toBe(first);
+    expect(await readdir(path)).toEqual([changed[2]!]);
+    now += 86400001;
+    emit(101);
+    await h.flush();
+    expect(changed[3]).toBe(changed[2]!);
+    expect(
+      (await readPerformanceHistory(path)).records.map((r) => r.recordId),
+    ).toEqual(["101"]);
+  }));

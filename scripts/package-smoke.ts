@@ -197,6 +197,23 @@ console.log("PASS: CGP installs a working standalone renderer without extra pack
   // Reuse the behavioral suite against the packed default export, including
   // observe/enforce, nested children, compaction lifecycle and recovery.
   const adapter = (await readFile(join(root, "tests/adapter.test.ts"), "utf8"))
+    .replace('"../src/charts.ts"', '"@cesarus777/opencode-cgp/core"')
+    .replace('"../src/modelanalytics.ts"', '"@cesarus777/opencode-cgp/core"')
+    // The archive reader is private. Inspect the installed writer's JSONL in
+    // the fixture's fresh directory without importing checkout code.
+    .replace(
+      'import { readPerformanceHistory } from "../src/history.ts";',
+      `import { readdir, readFile } from "node:fs/promises";
+       async function readPerformanceHistory(path: string) {
+         const records = [];
+         for (const name of await readdir(path)) {
+           if (!name.endsWith(".jsonl")) continue;
+           const data = await readFile(join(path, name), "utf8");
+           for (const line of data.trimEnd().split("\\n")) records.push(JSON.parse(line));
+         }
+         return { records };
+       }`,
+    )
     .replace('"../src/rpc.ts"', '"@cesarus777/opencode-cgp/rpc"')
     .replace(
       'import { setup, type Host } from "../src/adapter.ts";',

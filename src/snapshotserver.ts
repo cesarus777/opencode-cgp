@@ -25,10 +25,6 @@ export async function serveSnapshots(
   prepareRead?: (ids: readonly string[], signal: AbortSignal) => Promise<void>,
 ) {
   if (!rpc) return () => {};
-  const stripPerformance = <T extends SnapshotBatch>(batch: T): T => ({
-    ...batch,
-    upserts: batch.upserts.map(({ performance: _performance, ...row }) => row),
-  });
   const batchValid = performance ? isPerformanceBatch : isBatch;
   const resultValid = performance ? isPerformanceResult : isResult;
   const registration = await rpc.register(
@@ -37,8 +33,7 @@ export async function serveSnapshots(
       read: async (input, context) => {
         if (!isRead(input)) throw new Error("Invalid snapshot request");
         await prepareRead?.(input.sessionIds, context.signal);
-        const raw = store.read(input);
-        const result = performance ? raw : stripPerformance(raw);
+        const result = store.read(input, !performance);
         if (!resultValid(result))
           throw new Error("Invalid snapshot projection");
         return result;
@@ -72,13 +67,12 @@ export async function serveSnapshots(
         if (!retry && !stopped) send();
       });
   }
-  const unlisten = store.listen((raw) => {
-    const batch = performance ? raw : stripPerformance(raw);
+  const unlisten = store.listen((batch) => {
     if (!batchValid(batch)) return;
     queue.push(batch);
     if (queue.length > capacity) queue.shift();
     if (!retry) send();
-  });
+  }, !performance);
   // Clear the timer before retrying, so a successful retry drains the queue.
   const retrySend = () => {
     retry = undefined;

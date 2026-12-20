@@ -1,3 +1,4 @@
+import { PerformanceTracker } from "../src/performance.ts";
 import { test, expect } from "bun:test";
 import { parseConfig } from "../src/config.ts";
 import { ContextMonitor } from "../src/monitor.ts";
@@ -218,4 +219,53 @@ test("sidebar statistics project observed peaks and completed counts without cou
   expect(isResult(result)).toBe(true);
   expect(result.upserts[0]?.compaction.count).toBe(2);
   expect(result.upserts[0]?.peakTokens).toBe(100);
+});
+
+test("idle refreshes and active samples preserve independent context sequences and tombstones", () => {
+  const { config, monitor } = fixture();
+  let now = 1000;
+  const clock = () => now;
+  const tracker = new PerformanceTracker(2, 2000, clock);
+  tracker.observe("root", 500, 100);
+  const store = new SnapshotStore(
+    config,
+    () => monitor.sessions,
+    clock,
+    "epoch",
+    (id) => tracker.snapshot(id),
+  );
+  const context: SnapshotBatch[] = [],
+    full: SnapshotBatch[] = [];
+  store.listen((b) => context.push(b), true);
+  store.listen((b) => full.push(b));
+  const input = { schemaVersion: 1 as const, sessionIds: ["root"] };
+  store.flush();
+  now += 500;
+  store.sample("root");
+  store.flush();
+  expect(full).toHaveLength(1);
+  now += 29500;
+  store.sample("root");
+  store.flush();
+  expect(full[1]?.upserts[0]?.performance?.at).toBe(now);
+  tracker.start("root", "req", "build", "p/m", now);
+  store.mark("root");
+  store.flush();
+  now += 500;
+  tracker.delta("root", "req", "d", now, 80);
+  store.sample("root");
+  store.flush();
+  expect(full[3]?.upserts[0]?.performance?.estimatedOutputTokens).toBe(20);
+  expect(store.read(input, true).sequence).toBe(1);
+  expect(store.read(input, true).upserts).toEqual(context[0]!.upserts);
+  expect(store.read(input).sequence).toBe(4);
+  store.degrade("event-stream-gap");
+  store.flush();
+  monitor.remove("root");
+  store.remove("root");
+  store.flush();
+  expect(context.map((b) => b.sequence)).toEqual([1, 2, 3]);
+  expect(full.map((b) => b.sequence)).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(context[2]?.removed[0]?.reason).toBe("deleted");
+  expect(store.read(input, true).sequence).toBe(3);
 });

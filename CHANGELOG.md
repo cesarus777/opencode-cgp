@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1 — 2026-12-20
+
+- Fix compaction lifecycle races and suspend admission when the event stream disconnects during safety persistence.
+- Keep late request results from hiding subsequent requests in History and Models. Correct rolling TPS expiration at millisecond boundaries.
+- Isolate session updates during slow I/O and coalesce performance checkpoints. Keep safety writes ordered before admission.
+- Suppress performance-only updates on monitor v1, refresh idle v2 rows less often and batch history writes. See the [performance measurements](docs/plans/realtime-performance-audit.md).
+
 ## 0.6.0 — 2026-11-10
 
 - Enable textual preservation by default for Guard, manual, and native automatic compactions, including observe mode. Keep the original user request and latest complete exchange verbatim, summarize intermediate work, and retain native system instructions and pending-work continuation. Set `compaction.preserve.enabled: false` to restore native summaries.

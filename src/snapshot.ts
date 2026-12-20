@@ -192,6 +192,9 @@ export function project(
 export class SnapshotStore {
   readonly epoch: string;
   private sequence = 0;
+  private contextSequence = 0;
+  private contextRows = new Map<string, ContextSnapshot>();
+  private contextListeners = new Set<(batch: SnapshotBatch) => void>();
   private revision = 0;
   private rows = new Map<string, ContextSnapshot>();
   private deleted = new Set<string>();
@@ -242,16 +245,28 @@ export class SnapshotStore {
   mark(id: string) {
     if (this.dirty.size < this.config.safety.maxSessions) this.dirty.add(id);
   }
+  sample(id: string) {
+    const p = this.rows.get(id)?.performance;
+    // Lifecycle changes mark rows directly. Only running requests need every tick.
+    if (
+      !p ||
+      p.status === "waiting" ||
+      p.status === "streaming" ||
+      this.now() - p.at >= Math.min(30000, this.config.safety.staleMs / 2)
+    )
+      this.mark(id);
+  }
   markAll() {
     for (const id of this.sessions().keys()) this.mark(id);
   }
   remove(id: string) {
     if (this.rows.has(id)) this.deleted.add(id);
   }
-  listen(fn: (batch: SnapshotBatch) => void) {
-    this.listeners.add(fn);
+  listen(fn: (batch: SnapshotBatch) => void, contextOnly = false) {
+    const listeners = contextOnly ? this.contextListeners : this.listeners;
+    listeners.add(fn);
     return () => {
-      this.listeners.delete(fn);
+      listeners.delete(fn);
     };
   }
   private batch(
@@ -270,6 +285,7 @@ export class SnapshotStore {
   }
   flush() {
     const upserts: ContextSnapshot[] = [],
+      context: ContextSnapshot[] = [],
       removed: SnapshotBatch["removed"][number][] = [];
     const resident = this.sessions();
     for (const [id, old] of this.rows)
@@ -284,23 +300,35 @@ export class SnapshotStore {
       const s = resident.get(id);
       if (!s) continue;
       const performance = this.performanceSnapshot?.(id);
+      const projection = project(s, this.config, this.now());
       const next = freezeSnapshot({
-        ...project(s, this.config, this.now()),
+        ...projection,
         ...(performance ? { performance } : {}),
       });
-      const old = this.rows.get(id);
+      const old = this.rows.get(id),
+        previous = this.contextRows.get(id);
+      const changed =
+        !previous ||
+        JSON.stringify({ ...previous, revision: 0 }) !==
+          JSON.stringify(projection);
       if (
-        old &&
-        JSON.stringify({ ...old, revision: 0 }) === JSON.stringify(next)
+        !changed &&
+        JSON.stringify(old?.performance) === JSON.stringify(performance)
       )
         continue;
       const row = freezeSnapshot({ ...next, revision: ++this.revision });
+      if (changed) {
+        const base = freezeSnapshot({ ...projection, revision: row.revision });
+        this.contextRows.set(id, base);
+        context.push(base);
+      }
       this.rows.set(id, row);
       upserts.push(row);
     }
     for (const id of this.rows.keys())
       if (!resident.has(id)) {
         this.rows.delete(id);
+        this.contextRows.delete(id);
         removed.push({
           sessionId: id,
           revision: ++this.revision,
@@ -312,12 +340,23 @@ export class SnapshotStore {
     const healthKey = JSON.stringify(this.health()),
       changed = healthKey !== this.healthKey;
     this.healthKey = healthKey;
+    this.publish(context, removed, changed, true);
+    this.publish(upserts, removed, changed, false);
+  }
+  private publish(
+    upserts: ContextSnapshot[],
+    removed: SnapshotBatch["removed"],
+    changed: boolean,
+    contextOnly: boolean,
+  ) {
+    const listeners = contextOnly ? this.contextListeners : this.listeners;
     const changes = [
       ...upserts.map((row) => ({ kind: "upsert" as const, row })),
       ...removed.map((row) => ({ kind: "remove" as const, row })),
     ];
     for (let i = 0; i < Math.max(changes.length, changed ? 1 : 0); i += 128) {
-      this.sequence++;
+      const sequence = contextOnly ? ++this.contextSequence : ++this.sequence;
+      if (!listeners.size) continue;
       const slice = changes.slice(i, i + 128);
       const batch = this.batch(
         slice.flatMap((change) =>
@@ -327,9 +366,9 @@ export class SnapshotStore {
           change.kind === "remove" ? [change.row] : [],
         ),
       );
-      for (const fn of this.listeners) {
+      for (const fn of listeners) {
         try {
-          fn(structuredClone(batch));
+          fn(structuredClone({ ...batch, sequence }));
         } catch {
           /* Observers never affect enforcement. */
         }
@@ -337,17 +376,18 @@ export class SnapshotStore {
     }
   }
 
-  read(input: SnapshotRead): SnapshotReadResult {
+  read(input: SnapshotRead, contextOnly = false): SnapshotReadResult {
     this.flush();
     const ids = [...new Set(input.sessionIds)];
     return structuredClone({
       ...this.batch(
         ids.flatMap((id) => {
-          const row = this.rows.get(id);
+          const row = (contextOnly ? this.contextRows : this.rows).get(id);
           return row ? [row] : [];
         }),
         [],
       ),
+      sequence: contextOnly ? this.contextSequence : this.sequence,
       unavailable: ids
         .filter((id) => !this.rows.has(id))
         .map((sessionId) => ({ sessionId, reason: "not-monitored" as const })),

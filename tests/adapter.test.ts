@@ -1501,3 +1501,88 @@ test("late and duplicate settlements leave one matched request in History and Mo
     await rm(path, { recursive: true, force: true });
   }
 });
+
+test("blocked storage and metadata leave sibling deltas live and flush the latest durable sequence", async () => {
+  const f = fixture("observe");
+  f.add("slow");
+  f.add("live");
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let writes = 0,
+    safety = false,
+    blocked = false;
+  const checkpoints: unknown[] = [];
+  const get = f.host.session.get;
+  f.host.session.get = async (...args) => {
+    if (args[0].sessionID === "slow" && writes) {
+      blocked = true;
+      await gate;
+    }
+    return get(...args);
+  };
+  f.host.storage = {
+    get: f.host.storage.get,
+    set: async (key, value) => {
+      if (key === "performance.v1") writes++;
+      if (key === "safety") safety = true;
+      await gate;
+      if (key === "performance.v1") checkpoints.push(value);
+    },
+  };
+  const stop = await setup(f.host, f.sink);
+  const start = (id: string) => {
+    const base = f.base(id);
+    f.events.push({
+      ...base,
+      type: "session.step.started",
+      data: {
+        sessionID: id,
+        assistantMessageID: id,
+        agent: "build",
+        model: { providerID: "local", id: "deepseek" },
+        started: Date.now() - 100,
+      },
+    });
+    return base.durable.seq;
+  };
+  let sequence = 0;
+  try {
+    start("slow");
+    await until(() => writes === 1 && safety);
+    start("slow");
+    await until(() => blocked);
+    sequence = start("live");
+    f.events.push({
+      id: "text",
+      created: Date.now(),
+      location: { directory: "/test" },
+      type: "session.text.delta",
+      data: {
+        sessionID: "live",
+        assistantMessageID: "live",
+        ordinal: 0,
+        delta: "x".repeat(80),
+      },
+    });
+    await until(() =>
+      f.performanceSnapshots.some((batch) =>
+        batch.upserts.some(
+          (row) =>
+            row.sessionId === "live" &&
+            row.performance?.estimatedOutputTokens === 20 &&
+            (row.performance.liveTps ?? 0) > 0,
+        ),
+      ),
+    );
+    expect(writes).toBe(1);
+    expect(checkpoints).toHaveLength(0);
+  } finally {
+    release();
+    await stop();
+  }
+  expect(checkpoints.at(-1)).toContainEqual(
+    expect.objectContaining({ sessionId: "live", sequence }),
+  );
+});

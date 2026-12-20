@@ -159,7 +159,7 @@ export class PerformanceHistory {
   private pending: string[] = [];
   private working: Promise<void> | undefined;
   private active: string | undefined;
-  private bytes = 0;
+
   private started = 0;
   private disabled = false;
   private dropped = 0;
@@ -217,8 +217,10 @@ export class PerformanceHistory {
         if (this.pending.length) this.kick();
       });
   }
-  private async prune(incoming = 0) {
-    const files = await segments(this.path);
+  private async prune(
+    files: Awaited<ReturnType<typeof segments>>,
+    incoming = 0,
+  ) {
     let total = files.reduce((n, f) => n + f.bytes, 0);
     let truncated = false;
     for (const file of files) {
@@ -231,7 +233,6 @@ export class PerformanceHistory {
       this.changed(file.name);
       if (file.name === this.active) {
         this.active = undefined;
-        this.bytes = 0;
       }
       total -= file.bytes;
       truncated = true;
@@ -253,41 +254,49 @@ export class PerformanceHistory {
   }
   private async drain() {
     await mkdir(this.path, { recursive: true, mode: 0o700 });
-    await this.prune();
+    const limit = Math.min(4 * 1024 * 1024, this.config.maxBytes);
     while (this.pending.length) {
-      let line = this.pending.shift();
-      if (!line) continue;
-      if (this.dropped > 0) {
-        this.pending.unshift(line);
-        line = this.gapLine("history-records-dropped", this.dropped);
-        this.dropped = 0;
-      }
-      const size = Buffer.byteLength(line);
+      // Reconcile external appends/removals and retention once per bounded batch.
+      const files = await segments(this.path);
+      const current = files.find((file) => file.name === this.active);
       const now = this.now();
       if (
-        !this.active ||
-        this.bytes + size > Math.min(4 * 1024 * 1024, this.config.maxBytes) ||
-        now - this.started >= 3600000
-      ) {
+        !current ||
+        now - this.started >= 3600000 ||
+        current.time < now - this.config.retentionDays * 86400000
+      )
         this.active = undefined;
-        this.bytes = 0;
-        await this.prune(size);
-        this.started = now;
-        this.active = `${now}-${crypto.randomUUID()}.jsonl`;
-      } else await this.prune(size);
-      // Pruning for the total cap can remove the current segment.
+      const lines: string[] = [];
+      let size = 0;
+      if (this.dropped) {
+        const gap = this.gapLine("history-records-dropped", this.dropped);
+        if (Buffer.byteLength(gap) <= limit) {
+          lines.push(gap);
+          size = Buffer.byteLength(gap);
+        }
+        this.dropped = 0;
+      }
+      const markers = lines.length;
+      for (const line of this.pending) {
+        const bytes = Buffer.byteLength(line);
+        if (size + bytes > limit) break;
+        size += bytes;
+        lines.push(line);
+      }
+      this.pending.splice(0, lines.length - markers);
+      if ((current?.bytes ?? 0) + size > limit) this.active = undefined;
+      await this.prune(files, size);
       if (!this.active) {
         this.started = now;
         this.active = `${now}-${crypto.randomUUID()}.jsonl`;
       }
       const file = await open(join(this.path, this.active), "a", 0o600);
       try {
-        await file.writeFile(line);
+        await file.writeFile(lines.join(""));
         this.changed(this.active);
       } finally {
         await file.close();
       }
-      this.bytes += size;
     }
   }
   health() {
@@ -299,7 +308,7 @@ export class PerformanceHistory {
   async initialize() {
     if (!this.config.enabled) return;
     await mkdir(this.path, { recursive: true, mode: 0o700 })
-      .then(() => this.prune())
+      .then(async () => this.prune(await segments(this.path)))
       .catch(() => {
         this.disabled = true;
         this.report("history-unavailable");
