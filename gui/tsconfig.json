@@ -1,0 +1,9 @@
+{
+  "extends": "../node_modules/opencode-gui-types/gui-experimental/tsconfig.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true
+  },
+  "include": ["./*.ts"]
+}

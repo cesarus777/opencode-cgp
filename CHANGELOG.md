@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0 — 2026-12-20
+
+- Add an experimental read-only Context Guard panel for OpenCode Desktop. View input occupancy, policy trigger, measurement age, enforcement, compaction and available performance metrics.
+- Refresh on focus or manually. Reads target the selected server, directory and session, and late responses are discarded after navigation or close.
+- Ship the GUI through `./gui-experimental` with only the `server-rpc` capability. The 2.6.6 server probe used a simulated Desktop host. Native discovery, permissions and rendering remain [unverified](docs/testing.md#experimental-desktop-panel).
+
 ## 0.6.1 — 2026-12-20
 
 - Fix compaction lifecycle races and suspend admission when the event stream disconnects during safety persistence.

@@ -6,6 +6,11 @@ import server from "@cesarus777/opencode-cgp/server";
 import { parseConfig, aggregateModels } from "@cesarus777/opencode-cgp/core";
 import { monitorRpc, analyticsRpc } from "@cesarus777/opencode-cgp/rpc";
 import { Host } from "@opencode/plugin/host";
+assert.ok(
+  import.meta
+    .resolve("@cesarus777/opencode-cgp/gui-experimental")
+    .endsWith("/dist/gui/plugin.toml"),
+);
 assert.equal(plugin.id, "context-guard");
 assert.equal(typeof plugin.setup, "function");
 assert.equal(server, plugin);

@@ -1,6 +1,6 @@
 {
   "name": "@cesarus777/opencode-cgp",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "type": "module",
   "exports": {
     ".": {
@@ -27,17 +27,18 @@
       "types": "./dist/types/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
-    }
+    },
+    "./gui-experimental": "./dist/gui/plugin.toml"
   },
   "scripts": {
     "test": "bun test",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p gui",
     "inspect": "bun src/cli.ts",
     "test:preservation-live": "bun scripts/preservation-live.ts",
     "test:compaction-live": "GUARD_LIFECYCLE=1 bun scripts/preservation-live.ts",
     "test:live": "bun scripts/live.ts",
-    "format": "prettier --write src tests scripts docs README.md examples package.json tsconfig.json server.ts tui.tsx rpc.ts tsconfig.build.json .github AGENTS.md",
-    "format:check": "prettier --check src tests scripts docs README.md examples package.json tsconfig.json server.ts tui.tsx rpc.ts tsconfig.build.json .github AGENTS.md",
+    "format": "prettier --write src gui tests scripts docs README.md examples package.json tsconfig.json server.ts tui.tsx rpc.ts tsconfig.build.json .github AGENTS.md",
+    "format:check": "prettier --check src gui tests scripts docs README.md examples package.json tsconfig.json server.ts tui.tsx rpc.ts tsconfig.build.json .github AGENTS.md",
     "test:tui-live": "bun scripts/tui-live.ts",
     "bench:tui": "bun scripts/tui-bench.ts",
     "bench:dashboard": "bun scripts/dashboard-bench.ts",
@@ -63,7 +64,8 @@
     "prettier": "3.6.2",
     "solid-js": "1.9.15",
     "@opentui/solid": "0.5.17",
-    "@opencode/theme": "2.0.29"
+    "@opencode/theme": "2.0.29",
+    "opencode-gui-types": "npm:@opencode/plugin@2.6.6"
   },
   "engines": {
     "bun": ">=1.1.34"

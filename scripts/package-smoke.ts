@@ -70,7 +70,7 @@ try {
   });
   for (const path of paths) {
     assert.ok(
-      /^(dist\/.*\.(js|d\.ts)|package\.json|README\.md|CHANGELOG\.md|LICENSE)$/.test(
+      /^(dist\/gui\/(plugin\.toml|init\.ts)|dist\/.*\.(js|d\.ts)|package\.json|README\.md|CHANGELOG\.md|LICENSE)$/.test(
         path,
       ),
       `Unexpected published file: ${path}`,
@@ -84,6 +84,8 @@ try {
     assert.ok(paths.includes(`dist/${entry}.js`));
     assert.ok(paths.includes(`dist/types/${entry}.d.ts`));
   }
+  for (const name of ["init.ts", "plugin.toml"])
+    assert.ok(paths.includes("dist/gui/" + name));
   const consumer = join(temporary, "consumer");
   await mkdir(consumer);
   await writeFile(
@@ -111,6 +113,10 @@ try {
     (await lstat(installed)).isSymbolicLink(),
     false,
     "Installation must not link to the checkout",
+  );
+  assert.equal(
+    await Bun.file(join(installed, "dist/gui/plugin.toml")).text(),
+    await Bun.file("gui/plugin.toml").text(),
   );
   for (const path of paths.filter((path) => path.startsWith("dist/"))) {
     const source = await readFile(join(installed, path), "utf8");

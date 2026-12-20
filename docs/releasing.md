@@ -2,7 +2,7 @@
 
 ## Package identity
 
-Publish as **`@cesarus777/opencode-cgp`**. Release **0.6.1** fixes compaction races and improves [real-time statistics and performance](plans/realtime-statistics-audit.md). Release **0.6.0** enabled textual compaction preservation by default and adds persistent exact-text/token-target verification warnings, as described in the [changelog](../CHANGELOG.md) and [release record](validation/release-0.6.0-2026-11-10.md). The earlier archive performance limits remain documented in the [performance report](validation/dashboard-performance-2026-11-08.md). The requested unscoped `opencode-context-guard` name is occupied by a different repository/maintainer, so the maintainer selected this scoped name. The plugin ID remains `context-guard`; existing options, RPC IDs and `opencode-context-guard` diagnostic storage paths stay unchanged. Verify registry availability before each release.
+Publish as **`@cesarus777/opencode-cgp`**. Release **0.7.0** adds the [experimental Desktop panel](testing.md#experimental-desktop-panel). Release **0.6.1** fixes compaction races and improves [real-time statistics and performance](plans/realtime-statistics-audit.md). Release **0.6.0** enabled textual compaction preservation by default and adds persistent exact-text/token-target verification warnings, as described in the [changelog](../CHANGELOG.md) and [release record](validation/release-0.6.0-2026-11-10.md). The earlier archive performance limits remain documented in the [performance report](validation/dashboard-performance-2026-11-08.md). The requested unscoped `opencode-context-guard` name is occupied by a different repository/maintainer, so the maintainer selected this scoped name. The plugin ID remains `context-guard`; existing options, RPC IDs and `opencode-context-guard` diagnostic storage paths stay unchanged. Verify registry availability before each release.
 
 For this release, preservation applies in observe mode to manual/native compactions. Its opt-out, textual scope, experimental generation endpoint and optional RPC fields are documented in [configuration](configuration.md#compaction-preservation-and-verification) and [compatibility](compatibility.md#text-preservation). Run the [two-host preservation harness](testing.md#preservation-host-validation) before release; a successful package test alone does not establish generation-endpoint or continuation compatibility.
 
@@ -23,12 +23,15 @@ bun run test:package
 
 ## Package layout and runtime boundary
 
-| Export             | Runtime         | Declaration             |
-| ------------------ | --------------- | ----------------------- |
-| `.` and `./server` | `dist/index.js` | `dist/types/index.d.ts` |
-| `./core`           | `dist/core.js`  | `dist/types/core.d.ts`  |
-| `./rpc`            | `dist/rpc.js`   | `dist/types/rpc.d.ts`   |
-| `./tui`            | `dist/tui.js`   | `dist/types/tui.d.ts`   |
+| Export               | Runtime                | Declaration             |
+| -------------------- | ---------------------- | ----------------------- |
+| `.` and `./server`   | `dist/index.js`        | `dist/types/index.d.ts` |
+| `./core`             | `dist/core.js`         | `dist/types/core.d.ts`  |
+| `./rpc`              | `dist/rpc.js`          | `dist/types/rpc.d.ts`   |
+| `./tui`              | `dist/tui.js`          | `dist/types/tui.d.ts`   |
+| `./gui-experimental` | `dist/gui/plugin.toml` | Desktop contract 1.22   |
+
+Keep the version in `gui/plugin.toml` aligned with `package.json`. Desktop loads the bundled `dist/gui/init.ts` with host-provided plugin and UI modules.
 
 Bun builds four ESM library entries and the CLI targeting Bun. Internal modules are bundled per entry; all package imports remain external. The public OpenTUI Solid build plugin compiles JSX ahead of publication to renderer primitives, preserving reactive semantics. It does not use React's JSX transform. There are no runtime assets or dynamic imports in the plugin and no source maps containing unpublished sources. TypeScript emits declaration siblings; a small build step changes their local source-extension references to `.js`, which TypeScript resolves to `.d.ts`. `dist/` is regenerated from scratch and ignored by Git. Only `dist/`, README, changelog, license and the npm manifest ship. The CLI ships as `dist/cli.js` with a Bun shebang and the `context-guard` npm executable. It supports diagnostics, metrics export and self-contained HTML chart reports without renderer peers.
 

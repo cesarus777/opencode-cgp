@@ -107,6 +107,14 @@ context-guard help journal
 
 Each command's help explains its inputs and shows an example. In a source checkout, use `bun run inspect` in place of `context-guard`, for example `bun run inspect charts --help`. OpenCode's plugin manager installs the plugin for the host; if `context-guard` is absent from your shell's PATH, you can still use the native panel. To expose the CLI separately, install the same package with your package manager, for example `npm install -g @cesarus777/opencode-cgp@0.5.0`.
 
+## Experimental Desktop panel
+
+This checkout builds a read-only **Context Guard** session tab for the experimental Desktop GUI contract 1.22. Run `bun run build` and use the local package with its server plugin enabled. The `./gui-experimental` export points to `dist/gui/plugin.toml`. Desktop needs the **server-rpc** capability. Open a session and choose **Context Guard** from the panel launcher. The browser build cannot load this plugin folder.
+
+The bar shows input tokens against effective input capacity. The vertical line marks the policy trigger. A stale reading stays visible, and an unknown reading has no percentage. The panel also shows enforcement, compaction and available throughput and first-token timing. An accepted request is pending until the server reports further lifecycle evidence.
+
+The panel takes a snapshot on focus. Select **Refresh** for new readings or to retry after reconnecting. Age and performance refer to the last snapshot. No event subscription or background polling is required. See [Desktop validation](docs/testing.md#experimental-desktop-panel) for the tested boundary and host checks.
+
 ## Standalone terminal dashboard
 
 Run the dashboard in a separate terminal tab, window or pane while continuing to work in OpenCode. Both clients connect to the same running server, with Context Guard registered in the owning location. Launch `context-guard dashboard tui` from the same project directory, or select the server and directory explicitly. Each full-screen TUI needs its own terminal. The standalone command requires **Bun >=1.3.0**. The package automatically installs **`@opentui/core@0.5.17`** and its platform renderer; no separate OpenTUI install is needed. Keep optional dependencies enabled so OpenTUI's native platform library is installed. Server imports and existing diagnostic commands retain Bun >=1.1.34 support. Solid and the native TUI plugin are unnecessary for this command.

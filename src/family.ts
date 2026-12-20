@@ -1,4 +1,4 @@
-import type { ContextSnapshot } from "./snapshot.ts";
+import type { ContextSnapshot } from "./snapshot-types.ts";
 export type ExecutionStatus =
   | "running"
   | "idle"

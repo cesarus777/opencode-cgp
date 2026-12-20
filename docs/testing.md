@@ -193,3 +193,16 @@ The [0.6.0 release record](validation/release-0.6.0-2026-11-10.md) records defau
 ## Preservation host validation
 
 Build first with `bun run build`, then run `bun run test:preservation-live /absolute/path/to/opencode` under Bun >=1.3.0. The harness requires local socket access and a disposable host environment; it supplies its own synthetic provider and credentials. It checks exact Unicode/multiline checkpoint text, metadata, repeated compaction, restart, assembled-context verification, pending tool continuation, above-target provider usage, generation failure/native fallback, and diagnostic canary exclusion. Run separately on 2.0.29 and 2.1.2. It never claims genuine-provider validation. See [results](validation/compaction-preservation.md).
+
+## Experimental Desktop panel
+
+`bun run typecheck` checks the window entry separately against the 2.6.6 GUI declarations. The server and TUI still use the 2.0.29 SDK. `bun test tests/gui.test.ts` exercises the shared monitor schema, snapshot fixture, occupancy calculation, selection changes, delayed reads and retry behavior. `bun run test:package` checks that the installed package resolves the manifest and contains the bundled entry without GUI development dependencies.
+
+A disposable OpenCode 2.6.6 server returned valid monitor v2 results under `output` for root and child sessions on focus and refresh. This check substituted UI functions and an SDK bridge for Desktop. It exercised the built panel against unmeasured sessions. An earlier SDK probe timed out waiting for changed events. Desktop event delivery remains unverified.
+
+For a native check, install a local pack in a disposable Desktop workspace and enable the server plugin. Verify the following on Desktop 2.6.6.
+
+1. Confirm discovery through `./gui-experimental`, the single `server-rpc` prompt, and the session launcher in wide and narrow windows.
+2. Open an empty session. Check unknown usage, then compare a measured synthetic session with the TUI. Check the trigger, stale readings, pending compaction, and partial performance.
+3. Switch sessions, directories and servers during a read. Close and reopen the tab. Check that no previous selection appears and **Refresh** reads the current session.
+4. Disconnect during a read with enforcement suspended. Confirm the last known warning survives a failed retry for that selection. Reconnect and refresh without relying on a changed event. Check unavailable sessions and permission denial without printing server responses.

@@ -1,4 +1,4 @@
-import { rm, readdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, rm, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createSolidTransformPlugin } from "@opentui/solid/bun-plugin";
 
@@ -21,6 +21,17 @@ const result = await Bun.build({
 });
 if (!result.success)
   throw new AggregateError(result.logs, "Runtime build failed");
+// Desktop can only import host modules and files inside its plugin folder.
+const gui = await Bun.build({
+  entrypoints: ["gui/init.ts"],
+  target: "browser",
+  format: "esm",
+  external: ["@opencode/plugin", "@opencode/ui"],
+  outdir: "dist/gui",
+  naming: "init.ts",
+});
+if (!gui.success) throw new AggregateError(gui.logs, "Desktop build failed");
+await copyFile("gui/plugin.toml", "dist/gui/plugin.toml");
 const declarations = Bun.spawn(
   ["bun", "node_modules/typescript/bin/tsc", "-p", "tsconfig.build.json"],
   { stdout: "inherit", stderr: "inherit" },
@@ -43,4 +54,6 @@ async function rewriteDeclarations(directory: string): Promise<void> {
   }
 }
 await rewriteDeclarations("dist/types");
-console.log("Built server, core, RPC, CLI, Solid TUI and declarations.");
+console.log(
+  "Built server, core, RPC, CLI, Solid TUI, Desktop and declarations.",
+);
