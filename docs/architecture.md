@@ -79,7 +79,7 @@ The npm package `@cesarus777/opencode-cgp` keeps `context-guard` as its server/T
 
 ## Performance observation
 
-`PerformanceTracker` is exported through core and accepts scalar request boundaries/output increments with an injected clock. It owns bounded per-session aggregates, current request identity, 100 ms rolling buckets and a 256-event transient deduplication window. Adapter handling of text/reasoning deltas extracts character counts and timestamps without retaining content or doing metadata/storage work. Durable request boundaries use sequence deduplication; stream completion stops the model clock before subsequent tool completion. Missing boundaries never acquire invented durations.
+`PerformanceTracker` is exported through core and accepts scalar request boundaries/output increments with an injected clock. It owns bounded per-session aggregates, current request identity, millisecond character counts bounded by the rolling window and a 256-event transient deduplication window. Adapter handling of text/reasoning deltas extracts character counts and timestamps without retaining content or doing metadata/storage work. Durable request boundaries use sequence deduplication; stream completion stops the model clock before subsequent tool completion. Missing boundaries never acquire invented durations.
 
 The snapshot store projects performance at the configured cadence. Both monitor RPC versions share epochs/revisions and the version-1 envelope; v1 removes performance fields and v2 validates the extended row contract. TUI consumers negotiate per location and share one live subscription.
 

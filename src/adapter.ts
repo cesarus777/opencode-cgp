@@ -812,6 +812,7 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
       (!("durable" in event) ||
         !event.durable ||
         performance.accept(id, event.durable.seq));
+    let matchedSettlement = false;
     switch (event.type) {
       case "session.step.started":
         if (perfAccepted)
@@ -849,7 +850,7 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
       case "session.step.ended":
       case "session.step.failed": {
         if (perfAccepted)
-          performance.settle(
+          matchedSettlement = performance.settle(
             id,
             event.data.assistantMessageID,
             event.data.tokens ? outputTokens(event.data.tokens) : undefined,
@@ -967,8 +968,7 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
     if (perfAccepted) {
       recordPerformance(
         id,
-        event.type === "session.step.ended" ||
-          event.type === "session.step.failed"
+        matchedSettlement
           ? "request"
           : event.type.startsWith("session.execution.") &&
               event.type !== "session.execution.started"

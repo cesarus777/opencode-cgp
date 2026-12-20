@@ -123,3 +123,30 @@ test("configuration validates configurable history and bounded sampling windows"
   ])
     expect(() => parseConfig(value)).toThrow();
 });
+
+for (const windowMs of [100, 2000]) {
+  test(`rolling TPS expires each increment only after its full ${windowMs} ms window`, () => {
+    let now = 1000;
+    const t = new PerformanceTracker(1, windowMs, () => now);
+    t.observe("s", now, 0);
+    t.start("s", "r", "build", "p/m", now);
+    now = 1050;
+    t.delta("s", "r", "startup", now, 4);
+    expect(t.snapshot("s")?.liveTps).toBe(20);
+    t.start("s", "r", "build", "p/m", 1100);
+    now = 2000;
+    t.delta("s", "r", "first", now, 40);
+    now = 2099;
+    t.delta("s", "r", "last", now, 40);
+    for (const [time, tokens] of [
+      [2000, 20],
+      [2001, 10],
+      [2098, 10],
+      [2099, 10],
+      [2100, 0],
+    ] as const) {
+      now = time + windowMs;
+      expect(t.snapshot("s")?.liveTps).toBe((tokens * 1000) / windowMs);
+    }
+  });
+}

@@ -1,3 +1,8 @@
+import {
+  requestFact,
+  reconcileRequest,
+  type AnalyticsRequest,
+} from "./modelanalytics.ts";
 import type { HistoryRecord } from "./history.ts";
 
 export interface ChartPoint {
@@ -131,8 +136,12 @@ export function buildChartData(
   const selected = new Set(sessions.slice(0, maxSessions).map(([id]) => id));
   const series = new Map<string, ChartSeries>(),
     gaps: ChartGap[] = [];
-  const seen = new Set<string>(),
-    requestSeen = new Set<string>();
+  const seen = new Set<string>();
+  const requests = new Map<
+    string,
+    { time: number; fact: AnalyticsRequest | undefined }
+  >();
+
   const pendingGaps = new Set<string>();
   const observedSince = new Map<string, number>();
   for (const r of sorted) {
@@ -215,45 +224,67 @@ export function buildChartData(
     else s.points.push(point);
     observedSince.set(r.sessionId, p.observedSince);
     pendingGaps.delete(r.sessionId);
-    if (
-      r.type === "request" &&
-      p.requestId !== undefined &&
-      p.requestStartedAt !== undefined
-    ) {
-      const key = JSON.stringify([
-        r.sessionId,
-        p.requestId,
-        p.requestStartedAt,
-      ]);
-      if (requestSeen.has(key)) continue;
-      requestSeen.add(key);
-      const duration =
-        p.streamEndedAt === undefined
-          ? undefined
-          : p.streamEndedAt - p.requestStartedAt;
-      const validDuration = duration !== undefined && duration > 0;
-      const output =
-        p.tokenSource === "reported" ? p.requestOutputTokens : undefined;
-      s.requests.push({
-        time: r.time,
-        requestId: p.requestId,
-        started: p.requestStartedAt,
-        ...(agent ? { agent } : {}),
-        ...(model ? { model } : {}),
-        partial: p.partial,
-        ...(p.ttftMs === undefined ? {} : { ttftMs: p.ttftMs }),
-        ...(output === undefined ? {} : { outputTokens: output }),
-        ...(validDuration ? { durationMs: duration } : {}),
-        ...(output !== undefined && validDuration
-          ? { tps: (output * 1000) / duration }
-          : {}),
-      });
+    if (r.type !== "request") continue;
+    const fact = requestFact(r);
+    if (!fact) continue;
+    const key = JSON.stringify([
+      fact.sessionId,
+      fact.requestId,
+      fact.startedAt,
+    ]);
+    const previousRequest = requests.get(key);
+    if (!previousRequest) requests.set(key, { time: r.time, fact });
+    else if (previousRequest.fact) {
+      // Keep conflicts excluded even if more duplicates arrive later.
+      const prior = previousRequest.fact;
+      previousRequest.fact = reconcileRequest(prior, fact);
+      if (
+        (prior.completedAt === undefined && fact.completedAt !== undefined) ||
+        (prior.outputTokens === undefined && fact.outputTokens !== undefined)
+      )
+        previousRequest.time = r.time;
     }
+  }
+  for (const { time, fact } of requests.values()) {
+    if (!fact) continue;
+    const {
+      requestId,
+      startedAt: started,
+      completedAt,
+      agent,
+      model,
+      partial,
+      ttftMs,
+      outputTokens,
+    } = fact;
+    const durationMs =
+      completedAt !== undefined && completedAt > started
+        ? completedAt - started
+        : undefined;
+    series.get(fact.sessionId)?.requests.push({
+      time,
+      requestId,
+      started,
+      partial,
+      ...(agent ? { agent } : {}),
+      ...(model ? { model } : {}),
+      ...(ttftMs === undefined ||
+      ttftMs < 0 ||
+      (durationMs !== undefined && ttftMs > durationMs)
+        ? {}
+        : { ttftMs }),
+      ...(outputTokens === undefined ? {} : { outputTokens }),
+      ...(durationMs === undefined ? {} : { durationMs }),
+      ...(outputTokens !== undefined && durationMs !== undefined
+        ? { tps: (outputTokens * 1000) / durationMs }
+        : {}),
+    });
   }
   return {
     schema: 1,
     series: [...series.values()].map((s) => ({
       ...s,
+      requests: s.requests.sort((a, b) => a.time - b.time),
       originalPoints: s.points.length,
       points: downsamplePoints(s.points, maxPoints),
     })),

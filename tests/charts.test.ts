@@ -1,3 +1,4 @@
+import { aggregateModels } from "../src/modelanalytics.ts";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -275,4 +276,40 @@ test("CLI generates scoped reports, preserves the archive, and requires explicit
   } finally {
     await rm(path, { recursive: true, force: true });
   }
+});
+
+test("History and Models merge complementary archive records and exclude conflicts", () => {
+  const identity = { requestId: "B", requestStartedAt: 1500 };
+  const early = observation(
+    "s",
+    1600,
+    { ...identity, partial: true },
+    "request",
+  );
+  const timing = observation(
+    "s",
+    2500,
+    { ...identity, streamEndedAt: 2500 },
+    "request",
+  );
+  const usage = (time: number, requestOutputTokens: number) =>
+    observation(
+      "s",
+      time,
+      { ...identity, tokenSource: "reported", requestOutputTokens },
+      "request",
+    );
+  const records = [early, timing, usage(2600, 100)];
+  const result = (rows: HistoryRecord[]) => ({
+    history: buildChartData(rows).series[0]?.requests,
+    models: aggregateModels(rows, { location: "test" }).models,
+  });
+  expect(result(records)).toMatchObject({
+    history: [{ requestId: "B", partial: true, tps: 100 }],
+    models: [{ completedRequests: 1, averageTps: 100 }],
+  });
+  expect(result([...records, usage(2700, 99), usage(2800, 100)])).toEqual({
+    history: [],
+    models: [],
+  });
 });

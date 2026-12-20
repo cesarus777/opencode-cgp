@@ -65,7 +65,9 @@ const nonnegative = (n: number | undefined): n is number =>
   n !== undefined && Number.isFinite(n) && n >= 0;
 
 /** Project only completed-request facts; never use session totals or live estimates. */
-function requestFact(record: HistoryRecord): AnalyticsRequest | undefined {
+export function requestFact(
+  record: HistoryRecord,
+): AnalyticsRequest | undefined {
   const p = record.performance;
   if (!p?.requestId || !record.sessionId || !nonnegative(p.requestStartedAt))
     return;
@@ -98,7 +100,7 @@ function requestFact(record: HistoryRecord): AnalyticsRequest | undefined {
 }
 
 /** Complementary observations may enrich facts; contradictory facts never get averaged. */
-function reconcile(
+export function reconcileRequest(
   a: AnalyticsRequest,
   b: AnalyticsRequest,
 ): AnalyticsRequest | undefined {
@@ -199,7 +201,7 @@ export function createModelAccumulator(options: ModelAnalyticsOptions) {
       const previous = requests.get(key);
       if (previous) {
         counters.duplicateRecords++;
-        const merged = reconcile(previous.fact, fact);
+        const merged = reconcileRequest(previous.fact, fact);
         if (!merged) previous.conflict = true;
         else previous.fact = merged;
       } else {

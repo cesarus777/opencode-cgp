@@ -1,3 +1,9 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readPerformanceHistory } from "../src/history.ts";
+import { buildChartData } from "../src/charts.ts";
+import { aggregateModels } from "../src/modelanalytics.ts";
 import { isBatch, isResult, isPerformanceResult } from "../src/rpc.ts";
 import type { SnapshotBatch } from "../src/snapshot.ts";
 import { test, expect } from "bun:test";
@@ -1405,3 +1411,93 @@ for (const enabled of [true, false]) {
     }
   });
 }
+
+test("late and duplicate settlements leave one matched request in History and Models", async () => {
+  const path = await mkdtemp(join(tmpdir(), "guard-settlement-"));
+  try {
+    const f = fixture("observe");
+    const sessionID = "root";
+    f.add(sessionID);
+    f.host.options = {
+      mode: "observe",
+      telemetry: { enabled: false },
+      history: { enabled: true, path },
+    };
+    const stop = await setup(f.host, f.sink);
+    try {
+      const start = (assistantMessageID: string, started: number) =>
+        f.events.push({
+          ...f.base(sessionID),
+          created: started,
+          type: "session.step.started",
+          data: {
+            sessionID,
+            assistantMessageID,
+            agent: "build",
+            model: { providerID: "local", id: "deepseek" },
+            started,
+          },
+        });
+      const end = (
+        assistantMessageID: string,
+        created: number,
+        output: number,
+      ) =>
+        f.events.push({
+          ...f.base(sessionID),
+          created,
+          type: "session.step.ended",
+          data: {
+            sessionID,
+            assistantMessageID,
+            finish: "stop",
+            cost: 0,
+            tokens: { ...zero, output },
+          },
+        });
+      start("A", 1000);
+      start("B", 1500);
+      end("A", 1600, 999);
+      f.events.push({
+        ...f.base(sessionID),
+        created: 2500,
+        type: "session.step.streamed",
+        data: { sessionID, assistantMessageID: "B" },
+      });
+      end("B", 2600, 100);
+      end("B", 2700, 777);
+      await until(
+        () => f.logs.filter((e) => e.type === "session-state").length >= 6,
+      );
+      const live = await f.readPerformance([sessionID]);
+      if (!isPerformanceResult(live)) throw new Error("Invalid v2");
+      expect(live.upserts[0]?.performance).toMatchObject({
+        partial: true,
+        completedRequests: 1,
+        modelOutputTokens: 100,
+        averageModelTps: 100,
+      });
+    } finally {
+      await stop();
+    }
+    const { records } = await readPerformanceHistory(path);
+    expect(records.filter((r) => r.type === "request")).toHaveLength(1);
+    expect(
+      records.some(
+        (r) =>
+          r.type === "lifecycle" &&
+          r.event === "session.step.ended" &&
+          r.performance?.partial &&
+          r.performance.status === "waiting",
+      ),
+    ).toBe(true);
+    expect(buildChartData(records).series[0]?.requests).toMatchObject([
+      { requestId: "B", tps: 100, outputTokens: 100 },
+    ]);
+    expect(aggregateModels(records, { location: "test" }).models).toMatchObject(
+      [{ completedRequests: 1, averageTps: 100, outputTokens: 100 }],
+    );
+  } finally {
+    await rm(path, { recursive: true, force: true });
+  }
+});

@@ -36,6 +36,7 @@ interface Request {
   settled: boolean;
   output?: number;
   events: Set<string>;
+  latestDelta: number;
   buckets: Map<number, number>;
 }
 interface Row {
@@ -128,6 +129,7 @@ export class PerformanceTracker {
       chars: 0,
       settled: false,
       events: new Set(),
+      latestDelta: started,
       buckets: new Map(),
     };
   }
@@ -159,12 +161,13 @@ export class PerformanceTracker {
     r.events.add(eventId);
     r.first = r.first === undefined ? at : Math.min(r.first, at);
     r.chars += characters;
-    const bucket = Math.floor(at / 100) * 100;
+    // SDK event times are milliseconds. Keep both endpoints of the window,
+    // even when older chunks arrive after newer ones.
+    const bucket = Math.floor(at);
+    r.latestDelta = Math.max(r.latestDelta, bucket);
+    if (bucket < r.latestDelta - this.windowMs) return;
     r.buckets.set(bucket, (r.buckets.get(bucket) ?? 0) + characters);
-    this.prune(r, Math.max(at, this.now()));
-    while (r.buckets.size > Math.ceil(this.windowMs / 100) + 2) {
-      r.buckets.delete(Math.min(...r.buckets.keys()));
-    }
+    if (r.buckets.size > this.windowMs + 1) this.prune(r, r.latestDelta);
   }
   streamed(id: string, requestId: string, at: number) {
     const row = this.rows.get(id),
@@ -184,12 +187,12 @@ export class PerformanceTracker {
   settle(id: string, requestId: string, tokens: number | undefined) {
     const row = this.rows.get(id),
       r = row?.request;
-    if (!row) return;
+    if (!row) return false;
     if (!r || r.id !== requestId) {
       row.partial = true;
-      return;
+      return false;
     }
-    if (r.settled) return;
+    if (r.settled) return false;
     r.settled = true;
     if (tokens !== undefined && valid(tokens)) r.output = tokens;
     if (tokens !== undefined && valid(tokens) && r.ended !== undefined) {
@@ -210,6 +213,7 @@ export class PerformanceTracker {
     }
     r.events.clear();
     r.buckets.clear();
+    return true;
   }
   gap(id?: string) {
     for (const [key, row] of this.rows) {
