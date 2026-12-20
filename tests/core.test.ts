@@ -453,3 +453,88 @@ test("sample plugin options pass the actual runtime validator", async () => {
     throw new Error("Invalid example");
   expect(parseConfig(parsed.plugins[0].options).mode).toBe("observe");
 });
+
+for (const state of ["awaiting-measurement", "blocked", "idle"] as const) {
+  for (const [kind, report] of [
+    ["stale", metric(20000, 1300)],
+    ["future", metric(20000, 500000)],
+    ["invalid", metric(-1, 400000)],
+    ["invalid timestamp", metric(20000, NaN)],
+    ["model mismatch", { ...metric(20000, 400000), model: "other/model" }],
+  ] as const) {
+    test(`${kind} usage leaves ${state} disarmed until a fresh report`, async () => {
+      const h = harness(),
+        s = h.session();
+      h.monitor.measure(s, metric(150000));
+      await h.scheduler.flush();
+      h.scheduler.lifecycle(s, "ended", 1100);
+      if (state !== "awaiting-measurement") {
+        h.time(1200);
+        h.monitor.measure(
+          s,
+          metric(state === "blocked" ? 149000 : 135000, 1200),
+        );
+      }
+      h.time(400000);
+      h.monitor.measure(s, report);
+      expect(s.compaction.phase).toBe(state);
+      expect(s.compaction.armed).toBe(false);
+      h.time(400001);
+      h.monitor.measure(s, metric(20000, 400001));
+      expect(s.compaction.phase).toBe("idle");
+      expect(s.compaction.armed).toBe(true);
+      h.time(400002);
+      h.monitor.measure(s, metric(150000, 400002));
+      await h.scheduler.flush();
+      expect(h.calls).toHaveLength(2);
+    });
+  }
+}
+
+for (const [type, value, boundary] of [
+  ["tokens", 131072, 131072],
+  ["ratio", 0.25, 112500],
+  ["remaining", 320000, 130000],
+] as const) {
+  test(`zero reclaim respects ${type} equality before a new crossing`, async () => {
+    const h = harness({
+        mode: "enforce",
+        safety: { cooldownMs: 0, minReclaimTokens: 0 },
+        defaults: { threshold: { type, value } },
+      }),
+      s = h.session();
+    h.monitor.measure(s, metric(150000));
+    await h.scheduler.flush();
+    h.scheduler.lifecycle(s, "ended", 1100);
+    h.time(1200);
+    h.monitor.measure(s, metric(boundary, 1200));
+    await h.scheduler.flush();
+    expect(h.calls).toHaveLength(1);
+    expect(s.compaction.armed).toBe(type === "remaining");
+    h.time(1300);
+    h.monitor.measure(s, metric(boundary - 1, 1300));
+    expect(s.compaction.armed).toBe(true);
+    h.time(1400);
+    h.monitor.measure(
+      s,
+      metric(type === "remaining" ? boundary + 1 : boundary, 1400),
+    );
+    await h.scheduler.flush();
+    expect(h.calls).toHaveLength(2);
+  });
+}
+
+test("a future report cannot verify reclaim when the clock catches up", async () => {
+  const h = harness(),
+    s = h.session();
+  h.monitor.measure(s, metric(150000));
+  await h.scheduler.flush();
+  h.scheduler.lifecycle(s, "ended", 1100);
+  h.time(1200);
+  h.monitor.measure(s, metric(20000, 1300));
+  expect(s.decision?.reason).toBe("stale-usage");
+  h.time(1300);
+  h.monitor.evaluate(s);
+  expect(s.compaction.phase).toBe("awaiting-measurement");
+  expect(s.compaction.armed).toBe(false);
+});

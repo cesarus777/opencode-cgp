@@ -1,5 +1,6 @@
 /** Disposable actual verified V2 host + synthetic SSE provider. Never uses real credentials. */
 import assert from "node:assert/strict";
+import { syntheticProviderPackage } from "./synthetic-host.ts";
 import {
   mkdtemp,
   mkdir,
@@ -199,7 +200,26 @@ const provider = await (async () => {
     throw error;
   }
 })();
-const pluginPath = resolve("dist");
+const lifecycle = process.env.GUARD_LIFECYCLE === "1";
+const pluginPath = lifecycle ? join(root, "fixture") : resolve("dist");
+async function fixture() {
+  const build = await Bun.build({
+    entrypoints: ["scripts/lifecycle-fixture.ts"],
+    outdir: pluginPath,
+    target: "bun",
+    format: "esm",
+  });
+  if (!build.success)
+    throw new AggregateError(build.logs, "Fixture build failed");
+  await writeFile(
+    join(pluginPath, "index.js"),
+    `
+    import plugin from ${JSON.stringify(resolve("dist/index.js"))};
+    import {inject} from "./lifecycle-fixture.js";
+    export default {...plugin, setup: ctx => plugin.setup(inject(ctx))};
+  `,
+  );
+}
 async function config(historyEnabled = true, enforce = false) {
   await writeFile(
     join(project, "opencode.json"),
@@ -242,8 +262,8 @@ async function config(historyEnabled = true, enforce = false) {
             mode: enforce ? "enforce" : "observe",
             ...(enforce
               ? {
-                  defaults: { threshold: { type: "tokens", value: 10000 } },
-                  safety: { minReclaimTokens: 128 },
+                  defaults: { threshold: { type: "tokens", value: 64000 } },
+                  safety: { minReclaimTokens: 0, cooldownMs: 0, staleMs: 1000 },
                 }
               : {}),
             metrics: { sampleIntervalMs: 100 },
@@ -358,16 +378,15 @@ async function waitFor(check: () => Promise<boolean>, label: string) {
   }
   throw new Error(`Timed out: ${label}`);
 }
-try {
+async function verify() {
   const version = Bun.spawnSync([binary, "--version"], {
     cwd: project,
     env,
   }).stdout.toString();
-  assert.match(version, /opencode v2\.(?:0\.29|1\.2)\s*$/);
+  providerPackage = syntheticProviderPackage(version.trim());
   console.log(version.trim());
-  if (version.includes("v2.1.2"))
-    providerPackage = "@opencode/ai/providers/openai-compatible";
-  await config();
+  if (lifecycle) await fixture();
+  await config(true, lifecycle);
   let { client } = await start();
   const location = { directory: project };
   const session = await client.session.create({
@@ -404,6 +423,155 @@ try {
             m.time.completed !== undefined,
         );
     }, "answer completed");
+  }
+  if (lifecycle) {
+    const marker = (name: string) => join(project, name);
+    const enable = (name: string) => writeFile(marker(name), "");
+    const disable = (name: string) => rm(marker(name));
+    const journal = () => readFile(join(root, "diagnostics.jsonl"), "utf8");
+    const seen = async (type: string) =>
+      (await journal()).includes('"type":"' + type + '"');
+    const requestCount = async () =>
+      (await journal()).split('"type":"compaction.requesting"').length - 1;
+    const checkpointCount = async () =>
+      (await client.session.context({ sessionID: session.id })).filter(
+        (m) => m.type === "compaction" && m.status === "completed",
+      ).length;
+    await prompt("Before discovery " + secret);
+    await stop();
+    await enable("discovery");
+    ({ client } = await start());
+    await client.session.compact({ sessionID: session.id });
+    await waitFor(
+      async () => (await checkpointCount()) > 0,
+      "native checkpoint during lookup failure",
+    );
+    await waitFor(
+      () => seen("session-observation-failed"),
+      "hook discovery failure",
+    );
+    await disable("discovery");
+    await prompt("Resume after failed discovery");
+    await waitFor(
+      async () => (await read())?.measurement?.tokens === 1200,
+      "resumed observation",
+    );
+    assert.ok(!(await journal()).includes("synthetic-private-lookup-error"));
+    console.log(
+      "PASS: uncached discovery failure, native completion and later observation",
+    );
+
+    async function manual() {
+      const count = (await read())?.compaction.count ?? 0;
+      await client.session.compact({ sessionID: session.id });
+      await waitFor(
+        async () => ((await read())?.compaction.count ?? 0) > count,
+        "explicit lifecycle completion",
+      );
+    }
+    async function measure(tokens: number, text: string) {
+      contextTokens = tokens;
+      await prompt(text);
+      await waitFor(
+        async () => (await read())?.measurement?.tokens === tokens,
+        "reported usage " + tokens,
+      );
+      const row = await read();
+      assert.equal(row?.measurement?.confidence, "reported");
+      return row;
+    }
+    await manual();
+    await enable("delay");
+    const stale = await measure(12345, "Delayed measurement");
+    await disable("delay");
+    assert.equal(stale?.policy.reason, "stale-usage");
+    assert.equal(stale.compaction.phase, "awaiting-measurement");
+    assert.equal(stale.compaction.armed, false);
+    assert.equal(
+      (await measure(1100, "Fresh recovery"))?.compaction.armed,
+      true,
+    );
+    console.log(
+      "PASS: delayed provider usage cannot verify reclaim, fresh usage recovers",
+    );
+
+    const baseline = (await read())?.compaction.count ?? 0;
+    contextTokens = 80000;
+    await client.session.prompt({
+      sessionID: session.id,
+      text: "Initial automatic crossing",
+    });
+    await waitFor(
+      async () => ((await read())?.compaction.count ?? 0) > baseline,
+      "initial automatic completion",
+    );
+    const equal = await measure(64000, "Exactly at threshold");
+    assert.equal(equal?.policy.crossed, true);
+    assert.equal(equal.compaction.phase, "idle");
+    assert.equal(equal.compaction.armed, false);
+    assert.equal(await requestCount(), 1);
+    const low = await measure(1200, "Drop below trigger");
+    assert.equal(low?.compaction.armed, true);
+    const before = low.compaction.count ?? 0;
+    contextTokens = 65000;
+    await client.session.prompt({
+      sessionID: session.id,
+      text: "Cross after drop",
+    });
+    await waitFor(
+      async () => ((await read())?.compaction.count ?? 0) > before,
+      "automatic completion after crossing",
+    );
+    assert.equal(await requestCount(), 2);
+    console.log(
+      "PASS: zero reclaim at equality, drop and one automatic compaction",
+    );
+
+    assert.equal(
+      (await measure(1300, "Recover before gap"))?.compaction.armed,
+      true,
+    );
+    await enable("gap");
+    contextTokens = 78000;
+    await client.session.prompt({
+      sessionID: session.id,
+      text: "Cross during gap",
+    });
+    await waitFor(
+      () => Bun.file(marker("held")).exists(),
+      "held admission write",
+    );
+    await waitFor(
+      () => seen("event-stream-gap"),
+      "suspension before releasing intent",
+    );
+    await enable("release");
+    await waitFor(
+      () => seen("compaction.uncertain"),
+      "canceled pending admission",
+    );
+    await waitFor(
+      () => Bun.file(marker("reconnected")).exists(),
+      "observation reconnect",
+    );
+    await measure(79000, "Observe after reconnect");
+    assert.equal(await requestCount(), 3);
+    const health = await client
+      .rpc(performanceRpc)
+      .read({ schemaVersion: 1, sessionIds: [session.id] }, { location });
+    assert.ok(isPerformanceResult(health));
+    assert.equal(health.health.enforcement, "suspended");
+    assert.equal(await Bun.file(marker("unexpected-call")).exists(), false);
+    assert.equal((await read())?.compaction.count, before + 1);
+    const diagnostics = await journal();
+    assert.ok(
+      !diagnostics.includes(secret) &&
+        !diagnostics.includes(env.OPENCODE_PASSWORD),
+    );
+    console.log(
+      "PASS: EOF while intent persisted, no host call, observation resumed",
+    );
+    return;
   }
   const original = "Original request — exact\n请求🙂 " + secret;
   await prompt(original);
@@ -517,6 +685,9 @@ try {
   console.log(
     "PASS: synthetic preservation validation; genuine provider unverified",
   );
+}
+try {
+  await verify();
 } finally {
   await stop();
   provider.stop(true);

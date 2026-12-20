@@ -48,8 +48,8 @@ class EventQueue {
     }
   }
 }
-async function until(predicate: () => boolean) {
-  for (let n = 0; n < 100; n++) {
+async function until(predicate: () => boolean, attempts = 100) {
+  for (let n = 0; n < attempts; n++) {
     if (predicate()) return;
     await Bun.sleep(10);
   }
@@ -736,7 +736,7 @@ test("streaming metrics reconcile per child, avoid delta metadata reads and keep
   };
   const stop = await setup(f.host, f.sink);
   try {
-    const started = Date.now() - 1000;
+    const started = Date.now() - 9000;
     for (const id of ["child", "sibling"])
       f.events.push({
         ...f.base(id),
@@ -1281,3 +1281,127 @@ test("preservation opt-out retains native hook result and token-target warnings"
     await dispose();
   }
 });
+
+for (const failure of ["EOF", "error"]) {
+  test(`stream ${failure} during intent persistence freezes admission across reconnect`, async () => {
+    const f = fixture();
+    f.add("admitted");
+    f.add("pending");
+    f.add("later");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const set = f.host.storage.set;
+    let writes = 0,
+      disconnected = false;
+    f.host.storage = {
+      get: f.host.storage.get,
+      set: async (key, value) => {
+        // The step handler persists first, then the deferred admission writes intent.
+        if (
+          key === "safety" &&
+          f.logs.some(
+            (e) =>
+              e.type === "compaction.requesting" &&
+              e.session?.sessionId === "pending",
+          ) &&
+          ++writes === 2
+        )
+          await gate;
+        await set(key, value);
+      },
+    };
+    f.host.event = {
+      subscribe: async function* (options) {
+        if (disconnected) return yield* f.events.subscribe(options);
+        for await (const event of f.events.subscribe(options)) {
+          yield event;
+          if (
+            event.type === "session.step.ended" &&
+            event.data.sessionID === "pending"
+          ) {
+            await until(() => writes === 2);
+            disconnected = true;
+            if (failure === "error") throw new Error("stream lost");
+            return;
+          }
+        }
+      },
+    };
+    const dispose = await setup(f.host, f.sink);
+    try {
+      f.step("admitted", 150000, "first");
+      await until(() => f.logs.some((e) => e.type === "compaction.accepted"));
+      f.step("pending", 150000, "before");
+
+      await until(() => f.logs.some((e) => e.type === "event-stream-gap"));
+      release();
+      await until(() => f.logs.some((e) => e.type === "compaction.uncertain"));
+      f.events.push({
+        ...f.base("admitted"),
+        type: "session.compaction.ended",
+        data: {
+          sessionID: "admitted",
+          reason: "manual",
+          model: { providerID: "local", id: "deepseek" },
+          text: "",
+          recent: "",
+        },
+      });
+      f.step("later", 150000, "after");
+      await until(
+        () =>
+          f.logs.some(
+            (e) => e.session?.sessionId === "later" && e.session.usage.current,
+          ),
+        200,
+      );
+      expect(f.calls.map((call) => call.sessionID)).toEqual(["admitted"]);
+      expect(
+        f.logs.find((e) => e.type === "compaction.ended")?.session?.compaction
+          .count,
+      ).toBe(1);
+      expect(
+        f.logs.filter((e) => e.type === "compaction.requesting"),
+      ).toHaveLength(2);
+    } finally {
+      release();
+      await dispose();
+    }
+  });
+}
+
+for (const enabled of [true, false]) {
+  test(`compaction discovery failure preserves native result with preservation ${enabled}`, async () => {
+    const f = fixture("observe");
+    f.host.options = {
+      mode: "observe",
+      compaction: { preserve: { enabled } },
+      history: { enabled: false },
+      telemetry: { enabled: false },
+    };
+    const dispose = await setup(f.host, f.sink);
+    try {
+      const result = { summary: "private transcript" };
+      const event = { sessionID: "unknown", result };
+      const hook = f.hooks.get("compaction");
+      if (!hook) throw new Error("missing compaction hook");
+      await hook(event as never);
+      expect(event.result).toBe(result);
+      expect(f.logs.some((e) => e.type === "session-observation-failed")).toBe(
+        true,
+      );
+      f.add("unknown");
+      f.step("unknown", 20000, "next");
+      await until(() =>
+        f.logs.some((e) => e.session?.usage.current?.tokens === 20000),
+      );
+      expect(JSON.stringify(f.logs)).not.toMatch(
+        /unknown session|private transcript/,
+      );
+    } finally {
+      await dispose();
+    }
+  });
+}

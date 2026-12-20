@@ -96,16 +96,19 @@ export class ContextMonitor implements ContextUsageProvider {
   }
   evaluate(s: SessionState): void {
     const p = this.resolver.resolve(s);
+    const now = this.now();
     s.decision = evaluateThreshold(
       p.threshold,
       s.usage.current,
       s.limits,
-      this.now(),
+      now,
       this.config.safety.staleMs,
       s.model,
       p.policy,
       this.config.safety.outputReserveTokens,
     );
+    // Keep the rejection decision, but never let a future report age into eligibility.
+    if (s.usage.current && s.usage.current.at > now) delete s.usage.current;
     this.scheduler.measured(s);
     const action = this.budget.evaluate({
       session: s,

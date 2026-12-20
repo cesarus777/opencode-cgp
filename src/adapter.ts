@@ -216,6 +216,7 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
   };
   const controller = new AbortController();
   let stopped = false,
+    streamGap = false,
     persistenceHealthy = true;
   let work = Promise.resolve();
   const serialized = (task: () => Promise<void>) => {
@@ -318,8 +319,8 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
           monitor?.sessions.get(sessionId)?.compaction.phase !== "requesting"
         )
           throw new Error("Session no longer requesting");
-        if (!persistenceHealthy || stopped)
-          throw new Error("Safety persistence unavailable");
+        if (!persistenceHealthy || stopped || streamGap)
+          throw new Error("Admission suspended");
         await ctx.session.compact(
           { sessionID: sessionId, id, delivery: "steer" },
           { signal: controller.signal },
@@ -661,7 +662,13 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
         await serialized(async () => {
           const s =
             activeMonitor.sessions.get(e.sessionID) ??
-            (await discover(e.sessionID));
+            (await discover(e.sessionID).catch(() => {
+              sink.emit({
+                time: Date.now(),
+                type: "session-observation-failed",
+              });
+              return undefined;
+            }));
           if (!s) return;
           const attempt = preservation.get(e.sessionID) ?? {
             target: captureTarget(s, config),
@@ -1034,6 +1041,14 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
         /* Stream errors and normal unexpected EOF both invalidate observation continuity. */
       }
       if (!stopped) {
+        streamGap = true;
+        scheduler.stop();
+        sink.emit({
+          time: Date.now(),
+          type: "event-stream-gap",
+          detail:
+            "Enforcement suspended until reload; measurements may be incomplete",
+        });
         performance.gap();
         for (const s of activeMonitor.sessions.values()) {
           const v = s.compaction.verification;
@@ -1052,13 +1067,6 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
           recordPerformance(id, "gap", "event-stream-gap");
         }
         await persistPerformance();
-        sink.emit({
-          time: Date.now(),
-          type: "event-stream-gap",
-          detail:
-            "Enforcement suspended until reload; measurements may be incomplete",
-        });
-        scheduler.stop();
         await new Promise<void>((resolve) => {
           const finish = () => {
             clearTimeout(t);

@@ -1,5 +1,6 @@
 /** Authenticated synthetic provider + dashboard/native-client PTYs in separate terminals. */
 import assert from "node:assert/strict";
+import { syntheticProviderPackage } from "./synthetic-host.ts";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -39,7 +40,7 @@ const runtime = process.env.GUARD_DASHBOARD_BUN ?? process.execPath;
 const version = Bun.spawnSync([binary, "--version"], { cwd: project, env })
   .stdout.toString()
   .trim();
-assert.match(version, /v2\.(?:0\.29|1\.2)$/);
+const providerPackage = syntheticProviderPackage(version);
 let serial = 0;
 const provider = Bun.serve({
   hostname: "127.0.0.1",
@@ -304,9 +305,7 @@ try {
       snapshots: false,
       providers: {
         synthetic: {
-          package: version.includes("2.1.2")
-            ? "@opencode/ai/providers/openai-compatible"
-            : "@ai-sdk/openai-compatible",
+          package: providerPackage,
           name: "Synthetic",
           settings: {
             baseURL: `http://127.0.0.1:${provider.port}/v1`,

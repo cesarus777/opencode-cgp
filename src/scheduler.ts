@@ -105,7 +105,14 @@ export class CompactionScheduler {
   measured(s: SessionState): void {
     const c = s.compaction,
       m = s.usage.current;
-    if (!m) return;
+    const decision = s.decision;
+    if (
+      !m ||
+      !decision ||
+      (decision.reason !== "below-threshold" &&
+        decision.reason !== "threshold-crossed")
+    )
+      return;
     if (c.phase === "awaiting-measurement") {
       // Only compare like-for-like reported requests, not a serialized fallback.
       if (m.confidence !== "reported" || m.at < (c.lastCompleted ?? 0)) return;
@@ -126,8 +133,9 @@ export class CompactionScheduler {
       }
     }
     const resetAt =
-      (s.decision?.threshold ?? 0) - this.config.safety.minReclaimTokens;
+      (decision.threshold ?? 0) - this.config.safety.minReclaimTokens;
     if (
+      !decision.crossed &&
       m.tokens <= resetAt &&
       (c.phase === "idle" ||
         (c.phase === "blocked" && c.blockedReason !== "compaction-failed"))

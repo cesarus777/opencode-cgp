@@ -2,6 +2,8 @@
 
 ## Evidence
 
+The [compaction lifecycle audit](plans/compaction-lifecycle-audit.md#live-opencode-verification) records synthetic-provider server checks on OpenCode 2.4.2 and 2.6.5. These checks cover compaction and preservation, plus metrics and active-child continuation on 2.6.5. Interactive TUI certification remains separate.
+
 Verified against published `@opencode/plugin@2.0.29` and `@opencode/client@2.0.29`; inspected upstream commit `4397ee44d038a5f17bf6ac161431673d93e563b5`. SDK type checks and entrypoint import run in Bun 1.1.34. Official docs are live and may change; pin the SDK and revalidate lifecycle behavior when upgrading the harness. OpenCode 2.1.2 additionally passes local server/TUI validation with the same pinned SDK baseline; see the [2.1.2 report](validation/context-chart-2.1.2-2026-10-22.md). Other runtime versions are not certified merely because they load this package.
 
 The source's `packages/core/test/session-runner.test.ts` includes “runs manual compaction before the continuation of an active tool turn”. It asserts the compaction message completes and the continuation runs. The corresponding runner consumes steer compaction controls on every iteration without excluding parented sessions. This is source evidence, not a claim that the upstream test suite was executed here.

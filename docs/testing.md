@@ -10,6 +10,23 @@ bun run test:live
 
 Unit tests use injected clocks/ports and cover threshold boundaries, policy precedence, invalid options, normalized accounting, missing metadata, model switching, concurrent children, lifecycle races, cooldown, hysteresis, explicit failures, ambiguous admission, timeout suppression, cleanup, recovery and the no-op controller. Mocked SDK integration emits real V2 event shapes while sessions remain active and verifies child/nested-child requests, subsequent completion/continuation, observe mode, location ownership, safety storage and disposal. Telemetry tests validate rotation/file permissions and execute the CLI. These tests download no models and make no network requests.
 
+## Disposable compaction checks
+
+The synthetic server harness accepts OpenCode 2.0.29, 2.1.2, 2.4.2 and 2.6.5. To reproduce the 2.6.5 run on Linux x64 without replacing your normal installation, use a temporary binary.
+
+```sh
+host_dir=$(mktemp -d)
+npm install --prefix "$host_dir" --no-save --ignore-scripts --no-audit --no-fund @opencode/cli-linux-x64@2.6.5
+export GUARD_SYNTHETIC_BINARY="$host_dir/node_modules/@opencode/cli-linux-x64/bin/opencode"
+bun run build
+bun run test:compaction-live
+bun run test:preservation-live
+```
+
+The tests need loopback listeners and use temporary projects, authentication, XDG directories and a local synthetic SSE provider. No model download or provider account is required. The scripts remove the server fixtures on exit. The temporary CLI installation remains available for reruns. With no binary override the tests use `opencode` on PATH.
+
+`test:compaction-live` loads the built plugin through a [test-only wrapper](../scripts/lifecycle-fixture.ts) that can fail metadata discovery, delay a step event and interrupt observation while an intent write is pending. The host runs the actual session, hook, storage, compaction and continuation paths. The equality check uses ordinary synthetic token reports. See the [audit results](plans/compaction-lifecycle-audit.md) for the evidence and limitations.
+
 ## Optional live V2 validation
 
 Use an already running **2.0.29-compatible V2 server** and a disposable project directory configured with your existing local OpenAI-compatible provider. Configure the plugin there with `mode:"enforce"`, a token threshold appropriate to that model's first few tool exchanges (for example 8192), `minReclaimTokens:128`, and the normal cooldown. Keep the native recent-history setting small enough that compaction has something to reclaim. Do not change actual model metadata. The script does not install models, edit configuration, or configure provider credentials.
@@ -90,7 +107,7 @@ Packed validation executed on 2026-10-16 with Bun 1.1.34, Node 26.11.1 and npm 1
 
 ## Performance and history validation
 
-For a disposable actual OpenCode 2.0.29 or 2.1.2 server with a deterministic local SSE provider, run `bun run build` followed by `bun run test:metrics-server-live`. No provider credentials or model downloads are needed. Add `GUARD_SYNTHETIC_TUI=1` for actual compiled-host PTY checks, including context holds, child permission waits/activity, lower usage and manual compaction at 180/80 columns (Python 3 with `pyte` and Pillow plus `fc-match` required; scalar chart captures go to `.artifacts/context-*.png`), and `GUARD_SYNTHETIC_BROWSER=1` for Firefox report rendering. This creates isolated project/configuration/data/cache/state directories and removes them afterward. Loopback listeners and the optional package check need the appropriate sandbox/network access. See the [2026-10-20 live metrics report](validation/metrics-2.0.29-2026-10-20.md) for commands, evidence and pinned-host limitations. Synthetic-provider results do not certify genuine-provider accounting. See also the [context continuity validation](validation/context-chart-2.0.29-2026-10-22.md).
+For a disposable OpenCode server from the synthetic host matrix above with a deterministic local SSE provider, run `bun run build` followed by `bun run test:metrics-server-live`. No provider credentials or model downloads are needed. Add `GUARD_SYNTHETIC_TUI=1` for actual compiled-host PTY checks, including context holds, child permission waits/activity, lower usage and manual compaction at 180/80 columns (Python 3 with `pyte` and Pillow plus `fc-match` required; scalar chart captures go to `.artifacts/context-*.png`), and `GUARD_SYNTHETIC_BROWSER=1` for Firefox report rendering. This creates isolated project/configuration/data/cache/state directories and removes them afterward. Loopback listeners and the optional package check need the appropriate sandbox/network access. See the [2026-10-20 live metrics report](validation/metrics-2.0.29-2026-10-20.md) for commands, evidence and pinned-host limitations. Synthetic-provider results do not certify genuine-provider accounting. See also the [context continuity validation](validation/context-chart-2.0.29-2026-10-22.md).
 
 The offline suite covers fractional chunk estimates, rolling expiry, TTFT, weighted model averages, idle/session averages, concurrent session identity, duplicate deltas/durable events, missing timing/usage, restart checkpoints, v1/v2 selection and narrow performance formatting. Adapter tests verify streamed deltas perform no metadata reads or checkpoint writes. History tests cover age/cap rotation, dropped-record markers, restricted file permissions, scalar privacy, bounded filtered exports, malformed tails and filesystem failure isolation.
 

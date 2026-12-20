@@ -1,5 +1,6 @@
 /** Disposable actual verified V2 host + synthetic SSE provider. Never uses real credentials. */
 import assert from "node:assert/strict";
+import { syntheticProviderPackage } from "./synthetic-host.ts";
 import {
   mkdtemp,
   mkdir,
@@ -325,10 +326,8 @@ try {
     cwd: project,
     env,
   });
-  assert.match(version.stdout.toString(), /opencode v2\.(?:0\.29|1\.2)\s*$/);
+  providerPackage = syntheticProviderPackage(version.stdout.toString().trim());
   console.log(version.stdout.toString().trim());
-  if (version.stdout.toString().includes("v2.1.2"))
-    providerPackage = "@opencode/ai/providers/openai-compatible";
   await config();
   let { client, url } = await start();
   const location = { directory: project };
@@ -428,7 +427,7 @@ try {
     );
     return (
       rows.length === 3 &&
-      rows.every((r) => r.performance?.completedRequests === 1)
+      rows.every((r) => (r.performance?.completedRequests ?? 0) >= 1)
     );
   }, "three completed sessions").catch((error: unknown) => {
     console.error(
@@ -457,6 +456,21 @@ try {
   });
   assert.equal(transport.exitCode, 0, transport.stderr.toString());
   console.log(transport.stdout.toString().trim());
+  // Child completion can wake an ancestor on newer hosts. Wait for the
+  // family to settle before measuring idle decay and switching models.
+  let quietSince = Date.now(),
+    lastBoundary = 0;
+  await waitFor(async () => {
+    const family = (await read(ids)).upserts;
+    if (
+      events.length !== lastBoundary ||
+      family.some((r) => r.performance?.status !== "idle")
+    ) {
+      lastBoundary = events.length;
+      quietSince = Date.now();
+    }
+    return Date.now() - quietSince >= 2000;
+  }, "family idle after child completions");
   const rows = (await read(ids)).upserts;
   assert.equal(rows.find((r) => r.sessionId === child.id)?.parentId, parent.id);
   assert.equal(rows.find((r) => r.sessionId === nested.id)?.parentId, child.id);
@@ -474,33 +488,39 @@ try {
     assert.ok(counts);
     assert.equal(p.estimatedOutputTokens, (counts.text + counts.reasoning) / 4);
     assert.equal(p.tokenSource, "reported");
-    const start = events.find(
-      (e) =>
-        e.type === "session.step.started" &&
-        e.data.assistantMessageID === p.requestId,
-    );
-    const end = events.find(
-      (e) =>
-        e.type === "session.step.streamed" &&
-        e.data.assistantMessageID === p.requestId,
-    );
-    assert.ok(
-      start?.type === "session.step.started" &&
-        end?.type === "session.step.streamed",
-    );
-    assert.equal(p.modelDurationMs, end.created - start.data.started);
-    assert.equal(p.modelOutputTokens, row.model === "synthetic/beta" ? 90 : 60);
-    const settled = events.find(
-      (e) =>
-        e.type === "session.step.ended" &&
-        e.data.assistantMessageID === p.requestId,
-    );
-    assert.ok(settled?.type === "session.step.ended");
-    assert.equal(
-      p.modelOutputTokens,
-      settled.data.tokens.output + settled.data.tokens.reasoning,
-    );
-    assert.equal(settled.data.tokens.reasoning, 20);
+    let duration = 0,
+      output = 0,
+      requests = 0;
+    for (const settled of events) {
+      if (
+        settled.type !== "session.step.ended" ||
+        settled.data.sessionID !== row.sessionId
+      )
+        continue;
+      const id = settled.data.assistantMessageID;
+      const start = events.find(
+        (e) =>
+          e.type === "session.step.started" && e.data.assistantMessageID === id,
+      );
+      const end = events.find(
+        (e) =>
+          e.type === "session.step.streamed" &&
+          e.data.assistantMessageID === id,
+      );
+      assert.ok(
+        start?.type === "session.step.started" &&
+          end?.type === "session.step.streamed",
+      );
+      duration += end.created - start.data.started;
+      const count = settled.data.tokens.output + settled.data.tokens.reasoning;
+      assert.equal(count, row.model === "synthetic/beta" ? 90 : 60);
+      assert.equal(settled.data.tokens.reasoning, 20);
+      output += count;
+      requests++;
+    }
+    assert.equal(p.completedRequests, requests);
+    assert.equal(p.modelDurationMs, duration);
+    assert.equal(p.modelOutputTokens, output);
     assert.equal(
       p.averageModelTps,
       (p.modelOutputTokens * 1000) / p.modelDurationMs,
@@ -514,6 +534,8 @@ try {
   const before = await metrics(parent.id);
   await Bun.sleep(1500);
   const idle = await metrics(parent.id);
+  assert.equal(idle.sessionOutputTokens, before.sessionOutputTokens);
+  const childBefore = await metrics(child.id);
   assert.equal(idle.averageModelTps, before.averageModelTps);
   assert.ok(
     idle.averageSessionTps !== undefined &&
@@ -533,16 +555,16 @@ try {
   await waitFor(
     async () =>
       (await read([parent.id])).upserts[0]?.performance?.completedRequests ===
-      2,
+      idle.completedRequests + 1,
     "model change",
   );
   assert.equal(
     (await read([parent.id])).upserts[0]?.performance?.modelOutputTokens,
-    150,
+    idle.modelOutputTokens + 90,
   );
   assert.equal(
     (await read([child.id])).upserts[0]?.performance?.modelOutputTokens,
-    60,
+    childBefore.modelOutputTokens,
   );
   const beforeTool = await metrics(parent.id);
   toolNext = true;

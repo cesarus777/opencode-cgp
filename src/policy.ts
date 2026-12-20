@@ -93,7 +93,11 @@ export function evaluateThreshold(
   if (trigger !== undefined) base.threshold = trigger;
   if (!measurement) return base;
   if (model !== measurement.model) return { ...base, reason: "model-changed" };
-  if (!Number.isFinite(measurement.tokens) || measurement.tokens < 0)
+  if (
+    !Number.isFinite(measurement.at) ||
+    !Number.isFinite(measurement.tokens) ||
+    measurement.tokens < 0
+  )
     return { ...base, reason: "invalid-usage" };
   if (now - measurement.at > staleMs || measurement.at > now)
     return { ...base, reason: "stale-usage" };
