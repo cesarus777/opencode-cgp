@@ -181,6 +181,15 @@ export function setup(
             tabs.Open({ sessionId, server: owner.server });
           }
         },
+        (key) => {
+          if (
+            owner &&
+            owner === active &&
+            same(owner, selection) &&
+            matches(owner)
+          )
+            panel.toggle(owner, key);
+        },
       );
     },
   });

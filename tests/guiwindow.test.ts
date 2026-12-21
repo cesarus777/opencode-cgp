@@ -49,6 +49,7 @@ function harness() {
   let seq = 0;
   const options = {
     tokens: 100,
+    liveTps: 0,
     offline: false,
     visibility: "visible",
     redraws: 0,
@@ -117,6 +118,20 @@ function harness() {
                 .map((sessionId) => ({
                   ...row,
                   sessionId,
+                  performance: {
+                    observedSince: 0,
+                    at: 1,
+                    sessionCreatedAt: 0,
+                    status: "streaming",
+                    partial: true,
+                    estimatedOutputTokens: 0,
+                    modelOutputTokens: 0,
+                    modelDurationMs: 0,
+                    completedRequests: 0,
+                    tokenSource: "estimated",
+                    liveTps: options.liveTps,
+                    ttftMs: 100,
+                  },
                   measurement: {
                     ...row.measurement!,
                     tokens: sessionId === "root" ? 100 : options.tokens,
@@ -413,5 +428,35 @@ test("Desktop rejects a routed session owned by another server even with matchin
   expect(h.calls).toEqual([["root"]]);
   h.route.server = "remote";
   h.routeChanged.fire(h.route);
+  expect(h.timers.size).toBe(0);
+});
+
+test("Desktop toggles one chart, updates it in place and isolates session history", async () => {
+  const h = harness();
+  await h.focus();
+  const pressLive = findPress(h.render(), "liveTps");
+  pressLive();
+  expect(h.text()).toContain("Waiting for more readings");
+  expect(h.calls).toHaveLength(1);
+  h.options.liveTps = 23;
+  await h.tick(3);
+  expect(h.text()).toContain('"values":[0,23]');
+  findPress(h.render(), "ttftMs")();
+  expect(h.text()).toContain('"values":[100,100]');
+  expect(h.text()).not.toContain('"values":[0,23]');
+  findPress(h.render(), "context")();
+  expect(h.text()).toContain('"values":[12.5,12.5]');
+  findPress(h.render(), "context")();
+  expect(h.text()).not.toContain('"kind":"chart"');
+  pressLive();
+  h.sessions.push(member("child", "root"));
+  h.route.sessionId = "child";
+  h.routeChanged.fire(h.route);
+  await h.focus();
+  pressLive();
+  expect(h.text()).not.toContain("Waiting for more readings");
+  findPress(h.render(), "liveTps")();
+  expect(h.text()).toContain("Waiting for more readings");
+  h.close();
   expect(h.timers.size).toBe(0);
 });

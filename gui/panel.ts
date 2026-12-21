@@ -14,7 +14,32 @@ interface Response {
   status: number;
   json?: unknown;
 }
+export const labels = {
+  context: "Input context",
+  liveTps: "Live",
+  latestRequestTps: "Last request",
+  averageModelTps: "Model average",
+  averageSessionTps: "Session average",
+  ttftMs: "First token",
+};
+export type Metric = keyof typeof labels;
+const performanceKeys = [
+  "liveTps",
+  "latestRequestTps",
+  "averageModelTps",
+  "averageSessionTps",
+  "ttftMs",
+] as const;
+type Sample = Partial<Record<Metric, number>>;
+export function formatReading(key: Metric, value: number) {
+  if (key === "context") return value.toFixed(1) + "%";
+  if (key === "ttftMs") return Math.round(value) + " ms";
+  return value.toFixed(1) + " tokens/s";
+}
 interface State {
+  chart?: Metric;
+  epoch?: string;
+  samples?: Sample[];
   selection: Selection;
   loading: boolean;
   error?: string;
@@ -51,6 +76,13 @@ export class Panel {
     return this.state && same(this.state.selection, selection)
       ? this.state
       : undefined;
+  }
+  toggle(selection: Selection, key: Metric) {
+    const state = this.view(selection);
+    if (!state?.row) return;
+    if (state.chart === key) delete state.chart;
+    else state.chart = key;
+    this.redraw();
   }
   close(selection: Selection) {
     if (this.view(selection)) this.state = undefined;
@@ -142,14 +174,36 @@ export class Panel {
         }
         health = result.health;
       }
-      if (!health || generatedAt === undefined) throw new Error();
+      if (!health || generatedAt === undefined || epoch === undefined)
+        throw new Error();
       delete state.error;
       state.health = health;
       state.generatedAt = generatedAt;
       state.family = readings;
       state.omitted = omitted;
-      if (row) state.row = row;
-      else {
+      if (row) {
+        const sample: Sample = {};
+        const usage = metric(row, generatedAt, health.staleMs);
+        if (
+          usage.utilizationPercent !== undefined &&
+          usage.freshness !== "stale"
+        )
+          sample.context = usage.utilizationPercent;
+        for (const key of performanceKeys) {
+          const value = row.performance?.[key];
+          if (value !== undefined) sample[key] = value;
+        }
+        const continuous =
+          state.epoch === epoch && state.row?.model === row.model;
+        state.samples = [
+          ...(continuous ? (state.samples?.slice(-59) ?? []) : []),
+          sample,
+        ];
+        state.epoch = epoch;
+        state.row = row;
+      } else {
+        delete state.chart;
+        delete state.samples;
         delete state.row;
         state.error = "This session is not monitored.";
       }
@@ -199,23 +253,12 @@ export function details(row: ContextSnapshot, now: number, staleMs: number) {
     .filter(Boolean)
     .join(" · ");
   const p = row.performance;
-  const performance: { label: string; value: string }[] = [];
-  if (p) {
-    for (const [label, value] of [
-      ["Live", p.liveTps],
-      ["Last request", p.latestRequestTps],
-      ["Model average", p.averageModelTps],
-      ["Session average", p.averageSessionTps],
-    ] as const) {
-      if (value !== undefined)
-        performance.push({ label, value: value.toFixed(1) + " tokens/s" });
-    }
-    if (p.ttftMs !== undefined)
-      performance.push({
-        label: "First token",
-        value: Math.round(p.ttftMs) + " ms",
-      });
-  }
+  const performance = performanceKeys.flatMap((key) => {
+    const value = p?.[key];
+    return value === undefined
+      ? []
+      : [{ key, label: labels[key], value: formatReading(key, value) }];
+  });
   return {
     pressure,
     distance:

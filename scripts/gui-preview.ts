@@ -111,6 +111,13 @@ if (familyPanel.view(selection)?.family?.length !== members.length)
 const cases: Record<string, State> = {
   family: familyPanel.view(selection),
   normal: measured(46200),
+  chart: {
+    ...measured(46200),
+    chart: "liveTps",
+    samples: [12, 19, 32, 36, 32, 30, 35, 38, 31, 40, 39, 43.5].map(
+      (liveTps) => ({ liveTps }),
+    ),
+  },
   near: measured(93500),
   crossed: {
     ...crossed,
@@ -152,6 +159,7 @@ const cases: Record<string, State> = {
 
 const escape = (value: unknown) => Bun.escapeHTML(String(value));
 const tags = [
+  "chart",
   "row",
   "col",
   "frame",
@@ -180,6 +188,23 @@ function html(node: unknown): string {
   const label = ["text", "icon", "shimmer"].includes(kind);
   const props: unknown = args[label ? 1 : 0];
   const p = record(props) ? props : {};
+  if (kind === "chart") {
+    const series: unknown = Array.isArray(p.series) && p.series[0];
+    if (
+      !record(series) ||
+      !Array.isArray(series.values) ||
+      !Array.isArray(p.range)
+    )
+      throw new Error("Expected a single chart series and range");
+    const values = series.values;
+    const ceiling = Number(p.range[1]);
+    const points = values.map((v, i) =>
+      [(100 * i) / (values.length - 1), 100 - (Number(v) * 100) / ceiling].join(
+        ",",
+      ),
+    );
+    return `<svg width="100%" height="${escape(p.height)}" viewBox="0 0 100 100" preserveAspectRatio="none"><polyline points="${points.join(" ")}" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+  }
   const css: string[] = [];
   for (const [key, property] of Object.entries({
     w: "width",
@@ -215,7 +240,7 @@ function html(node: unknown): string {
   if (p.tabular) css.push("font-variant-numeric:tabular-nums");
   if (p.mono) css.push("font-family:monospace");
   if (p.shrink) css.push("flex-shrink:1");
-  if (p.border) css.push("border:1px solid var(--border-weak)");
+  if (p.border) css.push("border:1px solid var(--" + p.border + ")");
   if (p.fill) css.push("background:var(--" + p.fill + ")");
   if (p.color) css.push("color:var(--" + p.color + ")");
   if (p.tone)

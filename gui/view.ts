@@ -1,6 +1,13 @@
 import type host from "@opencode/ui";
 import type { FamilyReading } from "./family.ts";
-import { details, refreshSeconds, type Panel } from "./panel.ts";
+import {
+  labels,
+  formatReading,
+  type Metric,
+  details,
+  refreshSeconds,
+  type Panel,
+} from "./panel.ts";
 import type { ContextSnapshot, MonitorHealth } from "../src/snapshot-types.ts";
 
 const card = {
@@ -35,12 +42,56 @@ function heading(ui: UI, text: string) {
   return ui.text(text, { size: 13, weight: "semibold", color: "text-strong" });
 }
 
+type PanelState = NonNullable<ReturnType<Panel["view"]>>;
+
+function history(ui: UI, state: PanelState, toggle: (key: Metric) => void) {
+  const key = state.chart;
+  if (!key) return null;
+  const values = (state.samples ?? []).flatMap((sample) => sample[key] ?? []);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  return ui.col({ w: "full", gap: 5, pad: 8, radius: 6, fill: "surface-2" }, [
+    ui.row(
+      { w: "full", justify: "between", align: "center", wrap: true, gap: 4 },
+      [
+        heading(ui, labels[key]),
+        ui.button({
+          text: "Hide",
+          variant: "ghost",
+          onPress: () => toggle(key),
+        }),
+      ],
+    ),
+    values.length < 2
+      ? caption(ui, "Waiting for more readings…")
+      : ui.col({ w: "full", gap: 4 }, [
+          ui.chart({
+            kind: "line",
+            w: "full",
+            height: 100,
+            range: [0, Math.max(key === "context" ? 100 : 1, max)],
+            series: [{ name: labels[key], values, color: "accent" }],
+          }),
+          caption(
+            ui,
+            "Min " +
+              formatReading(key, min) +
+              " · Max " +
+              formatReading(key, max),
+          ),
+          caption(ui, values.length + " readings · oldest to newest"),
+        ]),
+  ]);
+}
+
 function sessionCard(
   ui: UI,
   row: ContextSnapshot,
   now: number,
   health: MonitorHealth,
   narrow: boolean,
+  state: PanelState,
+  toggle: (key: Metric) => void,
 ) {
   const d = details(row, now, health.staleMs);
   const percent = d.utilizationPercent;
@@ -72,42 +123,67 @@ function sessionCard(
       ),
     ]),
     ui.divider(),
-    caption(ui, "Input context"),
-    ui.row(
-      { align: "center", gap: 8, wrap: true, justify: "between", w: "full" },
+    ui.col(
+      {
+        key: "context",
+        w: "full",
+        gap: 8,
+        hover: "surface-hover",
+        onPress: () => toggle("context"),
+      },
       [
-        ui.text(
-          percent === undefined
-            ? "Unknown"
-            : (estimate ? "≈" : "") + percent.toFixed(1) + "%",
-          { size: narrow ? 20 : 24, weight: "semibold", tabular: true },
+        ui.row({ w: "full", justify: "between" }, [
+          caption(ui, "Input context"),
+          caption(
+            ui,
+            state.chart === "context" ? "Hide chart ▴" : "Chart ▾",
+            "accent",
+          ),
+        ]),
+        ui.row(
+          {
+            align: "center",
+            gap: 8,
+            wrap: true,
+            justify: "between",
+            w: "full",
+          },
+          [
+            ui.text(
+              percent === undefined
+                ? "Unknown"
+                : (estimate ? "≈" : "") + percent.toFixed(1) + "%",
+              { size: narrow ? 20 : 24, weight: "semibold", tabular: true },
+            ),
+            ui.col({ gap: 2 }, [
+              ui.text(d.occupancy, { size: 12, mono: true, wrap: true }),
+              d.remaining && caption(ui, d.remaining),
+            ]),
+          ],
         ),
-        ui.col({ gap: 2 }, [
-          ui.text(d.occupancy, { size: 12, mono: true, wrap: true }),
-          d.remaining && caption(ui, d.remaining),
+        ui.col({ w: "full", h: 8, radius: 4, fill: "surface-3" }, [
+          percent !== undefined &&
+            ui.col({
+              h: 8,
+              w: `${Math.min(100, percent)}%`,
+              radius: 4,
+              fill: color,
+            }),
+          d.marker !== undefined &&
+            ui.row({ pin: { left: 0, top: -3, right: 0 }, h: 14 }, [
+              ui.spacer({ grow: d.marker }),
+              ui.col({ w: 2, h: 14, fill: "text-strong" }),
+              ui.spacer({ grow: 100 - d.marker }),
+            ]),
         ]),
       ],
     ),
-    ui.col({ w: "full", h: 8, radius: 4, fill: "surface-3" }, [
-      percent !== undefined &&
-        ui.col({
-          h: 8,
-          w: `${Math.min(100, percent)}%`,
-          radius: 4,
-          fill: color,
-        }),
-      d.marker !== undefined &&
-        ui.row({ pin: { left: 0, top: -3, right: 0 }, h: 14 }, [
-          ui.spacer({ grow: d.marker }),
-          ui.col({ w: 2, h: 14, fill: "text-strong" }),
-          ui.spacer({ grow: 100 - d.marker }),
-        ]),
-    ]),
     ui.row({ w: "full", wrap: true, gap: 6, justify: "between" }, [
       ui.text("Trigger " + d.trigger, { size: 12, tabular: true, wrap: true }),
       d.distance && caption(ui, d.distance, color),
     ]),
     caption(ui, d.source, d.stale ? "status-warning" : "text-weak"),
+    state.chart === "context" && history(ui, state, toggle),
     ui.divider(),
     heading(ui, "Compaction"),
     caption(ui, d.compaction),
@@ -124,7 +200,10 @@ function sessionCard(
           ui.frame(
             {
               fill: "surface-2",
-              border: "border-weak",
+              key: stat.key,
+              onPress: () => toggle(stat.key),
+              hover: "surface-hover",
+              border: state.chart === stat.key ? "accent" : "border-weak",
               radius: 6,
               pad: 8,
               gap: 3,
@@ -132,7 +211,18 @@ function sessionCard(
               minW: 104,
             },
             [
-              ui.text(stat.label, { size: 11, color: "text-weak" }),
+              ui.row({ w: "full", justify: "between", align: "center" }, [
+                ui.text(stat.label, {
+                  size: 11,
+                  color: "text-weak",
+                  wrap: true,
+                  shrink: true,
+                }),
+                ui.text(state.chart === stat.key ? "▴" : "▾", {
+                  size: 11,
+                  color: "accent",
+                }),
+              ]),
               ui.text(stat.value, {
                 size: 12,
                 tabular: true,
@@ -143,6 +233,7 @@ function sessionCard(
           ),
         ),
       ),
+    state.chart && state.chart !== "context" && history(ui, state, toggle),
   ]);
 }
 
@@ -308,6 +399,7 @@ export function renderPanel(
   width: number,
   refresh: () => Promise<void> | undefined,
   open: (id: string) => void,
+  toggle: (key: Metric) => void,
 ) {
   const narrow = width < 340;
   const health = state?.health;
@@ -379,7 +471,15 @@ export function renderPanel(
         : state.error
           ? ui.frame(card, [caption(ui, state.error, "status-warning")])
           : state.row && health && state.generatedAt !== undefined
-            ? sessionCard(ui, state.row, state.generatedAt, health, narrow)
+            ? sessionCard(
+                ui,
+                state.row,
+                state.generatedAt,
+                health,
+                narrow,
+                state,
+                toggle,
+              )
             : null,
     ],
   );

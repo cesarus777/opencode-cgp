@@ -115,6 +115,8 @@ The session card shows input tokens against effective input capacity. The vertic
 
 Open the panel once. It reads immediately, follows Desktop session changes and checks again three seconds after each completed read. **Refresh** requests an immediate reading. During a read, the previous frame stays visible. Lost connections clear obsolete readings, retain the last known enforcement notice and retry automatically.
 
+Click **Input context** or a **Performance** tile to expand its chart. Click again or choose **Hide** to collapse it. Selecting another metric switches charts. Each chart plots available readings in order from the last 60 panel refreshes, skipping missing values and stale context. Spacing represents readings, not elapsed time. History stays in memory and resets on session or model changes, monitor restart, disconnect or panel close.
+
 **Session family** appears when Desktop knows related sessions on the same server in the same workspace folder. Open any row to switch sessions. The tree shows the current session, its ancestors, siblings and nested subagents, including activity, model, input usage and pressure. Sessions without monitor data keep their activity status. The panel shows up to 256 sessions and reports omissions. See [Desktop validation](docs/testing.md#experimental-desktop-panel) for coverage and host limitations.
 
 ## Standalone terminal dashboard

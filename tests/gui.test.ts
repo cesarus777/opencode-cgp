@@ -72,8 +72,8 @@ test("missing usage stays unknown and partial performance preserves zeroes", () 
   expect(d.remaining).toBeUndefined();
   expect(d.performanceStatus).toBe("streaming · partial · estimated");
   expect(d.performance).toEqual([
-    { label: "Live", value: "0.0 tokens/s" },
-    { label: "First token", value: "0 ms" },
+    { key: "liveTps", label: "Live", value: "0.0 tokens/s" },
+    { key: "ttftMs", label: "First token", value: "0 ms" },
   ]);
 });
 
@@ -226,4 +226,34 @@ test("Desktop pressure and threshold distance follow the policy comparison and f
     distance: undefined,
     stale: true,
   });
+});
+
+test("Desktop keeps 60 refreshes, excludes stale context and resets on model or epoch changes", async () => {
+  const batch = snapshot();
+  const row = batch.upserts[0]!;
+  let model = row.model;
+  let epoch = batch.epoch;
+  let generatedAt = batch.generatedAt;
+  const panel = new Panel(
+    async () =>
+      success({
+        ...batch,
+        epoch,
+        generatedAt,
+        upserts: [{ ...row, model }],
+      }),
+    () => {},
+  );
+  for (let i = 0; i < 61; i++) await panel.refresh(selection);
+  expect(panel.view(selection)?.samples).toHaveLength(60);
+  generatedAt += batch.health.staleMs + 1;
+  await panel.refresh(selection);
+  expect(panel.view(selection)?.samples?.at(-1)).toEqual({});
+  epoch += "-new";
+  await panel.refresh(selection);
+  expect(panel.view(selection)?.samples).toHaveLength(1);
+  await panel.refresh(selection);
+  model = "another/model";
+  await panel.refresh(selection);
+  expect(panel.view(selection)?.samples).toHaveLength(1);
 });
