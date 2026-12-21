@@ -468,7 +468,8 @@ test("resuming keeps confirmed usage until OpenCode reports a newer measurement"
     expect(measurement("held")?.at).toBe(previous.time.completed);
     expect(measurement("updated")?.tokens).toBe(152000);
     expect(measurement("empty")).toBeUndefined();
-    expect(f.calls).toHaveLength(0);
+    await until(() => f.calls.length === 1);
+    expect(f.calls.map((c) => c.sessionID)).toEqual(["updated"]);
     expect(
       f.logs.some(
         (e) => e.session?.usage.current?.confidence === "approximate",
@@ -560,6 +561,110 @@ test("snapshot reads restore idle root and child usage once without admitting co
     await cleanup();
   }
 });
+
+test("snapshot traffic at capacity cannot evict a pending enforcement lookup", async () => {
+  const f = fixture();
+  f.host.options = {
+    mode: "enforce",
+    safety: { maxSessions: 1 },
+    telemetry: { enabled: false },
+    history: { enabled: false },
+  };
+  f.add("active");
+  f.add("unknown");
+  const message = storedUsage("recent", Date.now() - 1000);
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  f.host.session.context = async ({ sessionID }) => {
+    f.contextReads.push(sessionID);
+    if (sessionID === "active") await gate;
+    return [message];
+  };
+  const cleanup = await setup(f.host, f.sink);
+  try {
+    await f.hooks.get("context")?.({
+      sessionID: "active",
+      agent: "build",
+      model: message.model,
+      messages: [],
+    } as never);
+    await until(() => f.contextReads.includes("active"));
+    const snapshot = await f.read(["unknown"]);
+    expect(isResult(snapshot) && snapshot.upserts).toEqual([]);
+    release();
+    await until(() => f.calls.length === 1);
+    expect(f.calls.map((c) => c.sessionID)).toEqual(["active"]);
+  } finally {
+    release();
+    await cleanup();
+  }
+});
+
+for (const bootstrap of [false, true]) {
+  test(`first context hook enforces fresh stored usage ${bootstrap ? "after" : "without"} a snapshot read`, async () => {
+    const f = fixture();
+    f.add("root");
+    const message = storedUsage("recent", Date.now() - 1000);
+    f.contexts.set("root", [message]);
+    const cleanup = await setup(f.host, f.sink);
+    try {
+      if (bootstrap) await f.read(["root"]);
+      await f.hooks.get("context")?.({
+        sessionID: "root",
+        agent: "build",
+        model: message.model,
+        messages: [],
+      } as never);
+      await until(() => f.calls.length === 1);
+      expect(f.contextReads).toEqual(["root"]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test(`live settlement bypasses a slow ${bootstrap ? "snapshot" : "hook"} lookup and wins over its late response`, async () => {
+    const f = fixture();
+    f.add("root");
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    f.host.session.context = async () => {
+      f.contextReads.push("root");
+      await gate;
+      return [storedUsage("late", Date.now())];
+    };
+    const cleanup = await setup(f.host, f.sink);
+    try {
+      const read = bootstrap ? f.read(["root"]) : undefined;
+      if (!bootstrap)
+        await f.hooks.get("context")?.({
+          sessionID: "root",
+          agent: "build",
+          model: storedUsage("model").model,
+          messages: [],
+        } as never);
+      await until(() => f.contextReads.length === 1);
+      f.step("root", 12345, "live");
+      await until(() =>
+        f.logs.some((e) => e.session?.usage.current?.requestId === "live"),
+      );
+      release();
+      await read;
+      await Bun.sleep(50);
+      const result = await f.read(["root"]);
+      expect(isResult(result) && result.upserts[0]?.measurement?.tokens).toBe(
+        12345,
+      );
+      expect(f.calls).toHaveLength(0);
+    } finally {
+      release();
+      await cleanup();
+    }
+  });
+}
 
 test("recent stored usage above threshold remains observational on read", async () => {
   const f = fixture();

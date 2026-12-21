@@ -63,7 +63,7 @@ function history(ui: UI, state: PanelState, toggle: (key: Metric) => void) {
       ],
     ),
     values.length < 2
-      ? caption(ui, "Waiting for more readings…")
+      ? caption(ui, "Waiting for more readings…", "text-strong")
       : ui.col({ w: "full", gap: 4 }, [
           ui.chart({
             kind: "line",
@@ -78,8 +78,13 @@ function history(ui: UI, state: PanelState, toggle: (key: Metric) => void) {
               formatReading(key, min) +
               " · Max " +
               formatReading(key, max),
+            "text-strong",
           ),
-          caption(ui, values.length + " readings · oldest to newest"),
+          caption(
+            ui,
+            values.length + " readings · oldest to newest",
+            "text-strong",
+          ),
         ]),
   ]);
 }
