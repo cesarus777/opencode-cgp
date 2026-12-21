@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { renderPanel, type State } from "../tests/guihost.ts";
+import { Panel } from "../gui/panel.ts";
 import { fixture } from "../tests/snapshotfixture.ts";
 import { record } from "../src/monitor-schema.ts";
 
@@ -59,7 +60,56 @@ function measured(tokens: number): NonNullable<State> {
 const crossed = measured(101240);
 const stale = measured(96300);
 const { measurement: unused, ...unknownRow } = base;
+// Exercise the same inventory selection, read validation and metrics as the window.
+const members = [
+  { id: selection.sessionId, agent: "Workspace reviewer", busy: true },
+  {
+    id: "session-explore",
+    parentId: selection.sessionId,
+    agent: "Explore",
+    busy: true,
+  },
+  {
+    id: "session-audit",
+    parentId: "session-explore",
+    agent: "Audit",
+    busy: false,
+  },
+  {
+    id: "session-test",
+    parentId: selection.sessionId,
+    agent: "Explore",
+    busy: true,
+  },
+];
+const familyPanel = new Panel(
+  async () => ({
+    ok: true,
+    status: 200,
+    json: {
+      ...batch,
+      upserts: members.slice(0, 3).map((item, i) => ({
+        ...measured([46200, 93750, 102400][i] ?? 0).row!,
+        sessionId: item.id,
+        agent: item.agent,
+      })),
+      unavailable: [{ sessionId: "session-test", reason: "not-monitored" }],
+    },
+  }),
+  () => {},
+  () =>
+    members.map((item) => ({
+      ...item,
+      serverId: selection.server,
+      directory: selection.directory,
+      modelId: "local/model",
+    })),
+);
+await familyPanel.refresh(selection);
+if (familyPanel.view(selection)?.family?.length !== members.length)
+  throw new Error("Incomplete Desktop family preview");
 const cases: Record<string, State> = {
+  family: familyPanel.view(selection),
   normal: measured(46200),
   near: measured(93500),
   crossed: {
@@ -95,7 +145,7 @@ const cases: Record<string, State> = {
     selection,
     loading: false,
     health: suspended,
-    error: "Monitor unavailable. Check the server plugin and refresh.",
+    error: "Monitor unavailable. Retrying automatically.",
   },
   empty: undefined,
 };
@@ -139,6 +189,7 @@ function html(node: unknown): string {
     radius: "border-radius",
     size: "font-size",
     minW: "min-width",
+    maxH: "max-height",
   })) {
     const value = p[key];
     if (typeof value === "number") css.push(property + ":" + value + "px");
@@ -153,8 +204,10 @@ function html(node: unknown): string {
       if (typeof p.pin[edge] === "number")
         css.push(edge + ":" + p.pin[edge] + "px");
   }
+  if (p.align === "end") css.push("align-items:flex-end");
   if (p.align === "center") css.push("align-items:center");
   if (p.justify === "between") css.push("justify-content:space-between");
+  if (p.scrollY && p.maxH) css.push("overflow-y:auto");
   if (p.wrap) css.push("flex-wrap:wrap");
   if (p.truncate)
     css.push("white-space:nowrap;overflow:hidden;text-overflow:ellipsis");
@@ -193,7 +246,14 @@ for (const [name, state] of Object.entries(cases)) {
   const panels = widths
     .map(
       (width) =>
-        `<article style="width:${width}px"><header>${name} · ${width} pt</header>${html(renderPanel(state, width, () => {}))}</article>`,
+        `<article style="width:${width}px"><header>${name} · ${width} pt</header>${html(
+          renderPanel(
+            state,
+            width,
+            () => {},
+            () => {},
+          ),
+        )}</article>`,
     )
     .join("");
   pages.push(`<section>${panels}</section>`);

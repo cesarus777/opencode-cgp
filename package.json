@@ -35,6 +35,7 @@
     "typecheck": "tsc --noEmit && tsc -p gui",
     "gui:preview": "bun scripts/gui-preview.ts",
     "gui:screenshots": "bun scripts/gui-preview.ts --screenshots",
+    "test:gui-native": "bun scripts/gui-native.ts",
     "check:gui": "tsc -p gui && bun test tests/gui*.test.ts && bun run gui:preview",
     "inspect": "bun src/cli.ts",
     "test:preservation-live": "bun scripts/preservation-live.ts",

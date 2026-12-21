@@ -27,7 +27,14 @@ function render(input: State, width: number) {
       visit(node.args);
     }
   }
-  visit(renderPanel(input, width, () => {}));
+  visit(
+    renderPanel(
+      input,
+      width,
+      () => {},
+      () => {},
+    ),
+  );
   return nodes;
 }
 

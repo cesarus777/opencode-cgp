@@ -2,11 +2,13 @@ import { metric } from "../src/family.ts";
 import { isPerformanceResult, record } from "../src/monitor-schema.ts";
 import type { ContextSnapshot, MonitorHealth } from "../src/snapshot-types.ts";
 
-interface Selection {
-  server: string;
-  directory: string;
-  sessionId: string;
-}
+import {
+  family,
+  type DesktopSession,
+  type FamilyReading,
+  type Selection,
+} from "./family.ts";
+export const refreshSeconds = 3;
 interface Response {
   ok: boolean;
   status: number;
@@ -19,9 +21,11 @@ interface State {
   health?: MonitorHealth;
   row?: ContextSnapshot;
   generatedAt?: number;
+  family?: FamilyReading[];
+  omitted?: number;
 }
 
-function same(a: Selection, b: Selection) {
+export function same(a: Selection, b: Selection) {
   return (
     a.server === b.server &&
     a.directory === b.directory &&
@@ -39,6 +43,9 @@ export class Panel {
       options: { server: string; directory: string; timeout: number },
     ) => Promise<Response>,
     private readonly redraw: () => void,
+    private readonly list: (
+      selection: Selection,
+    ) => DesktopSession[] = () => [],
   ) {}
   view(selection: Selection) {
     return this.state && same(this.state.selection, selection)
@@ -47,6 +54,16 @@ export class Panel {
   }
   close(selection: Selection) {
     if (this.view(selection)) this.state = undefined;
+  }
+  disconnect(selection: Selection) {
+    const previous = this.view(selection);
+    this.state = {
+      selection,
+      loading: false,
+      error: "Monitor unavailable. Retrying automatically.",
+      ...(previous?.health ? { health: previous.health } : {}),
+    };
+    this.redraw();
   }
   navigate(route: {
     kind: string;
@@ -67,51 +84,77 @@ export class Panel {
   async refresh(selection: Selection) {
     const previous = this.view(selection);
     if (previous?.loading) return;
-    // Keep only the last enforcement notice across retries for this selection.
-    const state: State = {
-      selection,
-      loading: true,
-      ...(previous?.health ? { health: previous.health } : {}),
-    };
+    // Publish each refresh atomically. Leave the last frame visible during I/O.
+    const state: State = { ...previous, selection, loading: true };
     this.state = state;
-    this.redraw();
+    if (!previous) this.redraw();
     try {
       if (!selection.server || !selection.directory || !selection.sessionId) {
         state.error = "Select a connected workspace session.";
         return;
       }
-      const response = await this.request(
-        "context-guard.monitor.v2",
-        "read",
-        { schemaVersion: 1, sessionIds: [selection.sessionId] },
-        {
-          server: selection.server,
-          directory: selection.directory,
-          timeout: 5,
-        },
-      );
-      if (this.state !== state) return;
-      if (!response.ok || response.status !== 200) throw new Error();
-      const body = response.json;
-      const result = record(body) && "output" in body ? body.output : body;
-      if (!isPerformanceResult(result)) throw new Error();
-      const row = result.upserts.find(
-        (r) => r.sessionId === selection.sessionId,
-      );
-      const missing = result.unavailable.filter(
-        (r) => r.sessionId === selection.sessionId,
-      );
-      if (
-        missing.length !== (row ? 0 : 1) ||
-        result.removed.some((r) => r.sessionId === selection.sessionId)
-      )
-        throw new Error();
-      state.health = result.health;
-      state.generatedAt = result.generatedAt;
+      const { members, omitted } = family(selection, this.list(selection));
+      const readings: FamilyReading[] = [];
+      let epoch: string | undefined;
+      let health: MonitorHealth | undefined;
+      let generatedAt: number | undefined;
+      let row: ContextSnapshot | undefined;
+      for (let start = 0; start < members.length; start += 128) {
+        const page = members.slice(start, start + 128);
+        const sessionIds = page.map((m) => m.id);
+        const response = await this.request(
+          "context-guard.monitor.v2",
+          "read",
+          { schemaVersion: 1, sessionIds },
+          {
+            server: selection.server,
+            directory: selection.directory,
+            timeout: 5,
+          },
+        );
+        if (this.state !== state) return;
+        if (!response.ok || response.status !== 200) throw new Error();
+        const body = response.json;
+        const result = record(body) && "output" in body ? body.output : body;
+        if (
+          !isPerformanceResult(result) ||
+          result.removed.length ||
+          (epoch !== undefined && epoch !== result.epoch)
+        )
+          throw new Error();
+        epoch = result.epoch;
+        const snapshots = new Map(result.upserts.map((r) => [r.sessionId, r]));
+        const missing = new Set(result.unavailable.map((r) => r.sessionId));
+        if (result.upserts.length + result.unavailable.length !== page.length)
+          throw new Error();
+        for (const member of page) {
+          const snapshot = snapshots.get(member.id);
+          if (Boolean(snapshot) === missing.has(member.id)) throw new Error();
+          if (member.id === selection.sessionId) {
+            row = snapshot;
+            generatedAt = result.generatedAt;
+          }
+          readings.push({
+            ...member,
+            ...(snapshot ? { snapshot } : {}),
+            usage: metric(snapshot, result.generatedAt, result.health.staleMs),
+          });
+        }
+        health = result.health;
+      }
+      if (!health || generatedAt === undefined) throw new Error();
+      delete state.error;
+      state.health = health;
+      state.generatedAt = generatedAt;
+      state.family = readings;
+      state.omitted = omitted;
       if (row) state.row = row;
-      else state.error = "This session is not monitored.";
+      else {
+        delete state.row;
+        state.error = "This session is not monitored.";
+      }
     } catch {
-      state.error = "Monitor unavailable. Check the server plugin and refresh.";
+      if (this.state === state) this.disconnect(selection);
     } finally {
       if (this.state === state) {
         state.loading = false;

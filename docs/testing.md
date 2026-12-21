@@ -198,9 +198,11 @@ Build first with `bun run build`, then run `bun run test:preservation-live /abso
 
 `bun run typecheck` checks the window entry separately against the 2.6.6 GUI declarations. The server and TUI still use the 2.0.29 SDK. `bun test tests/gui.test.ts` exercises the shared monitor schema, snapshot fixture, occupancy calculation, selection changes, delayed reads and retry behavior. `bun test tests/guiview.test.ts` checks the rendered UI tree at 280 and 480 points with mocked Desktop controls, including stale estimates and failed refreshes. `bun run test:package` checks that the installed package resolves the manifest and contains the bundled entry without GUI development dependencies.
 
+Run `bun test tests/guiwindow.test.ts` to exercise the window registration, panel callbacks, simulated Desktop signals and timer queue together. The test opens the panel once and checks a new child, nested activity, pressure changes, navigation, reconnection, late results and shutdown without using Refresh. It also checks the 128-ID RPC boundary and 256-session display bound.
+
 ### Desktop visual review
 
-Run `bun run check:gui` for the isolated Desktop type check, GUI tests and static preview. For quick layout iterations, `bun run gui:preview` alone regenerates `.artifacts/gui-preview/index.html` with light and dark views. The columns simulate 280, 360 and 480 points. Compare normal, near-trigger, crossed with pending admission, stale, suspended, unknown usage, loading, failed refresh and empty states.
+Run `bun run check:gui` for the isolated Desktop type check, GUI tests and static preview. For quick layout iterations, `bun run gui:preview` alone regenerates `.artifacts/gui-preview/index.html` with light and dark views. The columns simulate 280, 360 and 480 points. Compare the session family with nested and same-name agents, normal, near-trigger, crossed with pending admission, stale, suspended, unknown usage, loading, failed refresh and empty states.
 
 Run `bun run gui:screenshots` to capture both galleries as `.artifacts/gui-preview/light.png` and `dark.png`. It requires Firefox on PATH or `GUI_BROWSER` set to its executable. The script uses an isolated temporary profile, synthetic data and local files. Copy any baseline images before rerunning. The HTML command leaves existing screenshots untouched.
 
@@ -208,11 +210,18 @@ The preview calls the real `renderPanel` through the same simulated host as the 
 
 ### Native Desktop checks
 
+Run `bun run test:gui-native /absolute/path/to/opencode-desktop` with a Desktop executable supporting Rune’s `busy-subagents` scene and a Vulkan adapter on Linux. A software adapter can be selected with `VK_DRIVER_FILES`. The harness isolates its home and plugin directory, opens the panel in a synthetic scene, waits four virtual seconds and checks the native UI tree for the family and updated readings without input. It saves `.artifacts/gui-preview/native.png`. The test entry in `gui/preview.ts` injects monitor results. Desktop supplies the real session inventory, route, clock, signals and widgets. Only `gui/init.ts` ships.
+
+This check exposed a route whose `App.Route().server` value differed from the key used for RPC. Use `Servers.Current()` and the routed session’s `serverId` to check ownership.
+
 A disposable OpenCode 2.6.6 server returned valid monitor v2 results under `output` for root and child sessions on focus and refresh. This check substituted UI functions and an SDK bridge for Desktop. It exercised the built panel against unmeasured sessions. An earlier SDK probe timed out waiting for changed events. Desktop event delivery remains unverified.
+
+A separate disposable 2.6.5 server check exercised the built panel on a real timer with a simulated Desktop session list and UI. After a child was created the next automatic RPC included it, and closing stopped reads. This does not verify which child sessions the native window exposes.
 
 For a native check, install a local pack in a disposable Desktop workspace and enable the server plugin. Verify the following on Desktop 2.6.6.
 
 1. Confirm discovery through `./gui-experimental`, the single `server-rpc` prompt, and the session launcher in wide and narrow windows.
 2. Open an empty session. Check unknown usage, then compare a measured synthetic session with the TUI. Check the trigger, stale readings, pending compaction, and partial performance.
 3. Switch sessions, directories and servers during a read. Close and reopen the tab. Check that no previous selection appears and **Refresh** reads the current session.
-4. Disconnect during a read with enforcement suspended. Confirm the last known warning survives a failed retry for that selection. Reconnect and refresh without relying on a changed event. Check unavailable sessions and permission denial without printing server responses.
+4. Disconnect during a read with enforcement suspended. Confirm the last known warning survives a failed retry for that selection. Reconnect and verify automatic recovery without touching Refresh. Check unavailable sessions and permission denial without printing server responses.
+5. With the panel already open, start two agents and a nested child. Leave Refresh untouched. Watch status changes, usage, and agent removal. Open a child row, check the parent and sibling remain reachable, switch to another folder, and confirm unrelated sessions stay out of the tree. Close the tab and verify reads stop.

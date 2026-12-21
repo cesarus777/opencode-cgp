@@ -1,0 +1,364 @@
+import { expect, test } from "bun:test";
+import { controls } from "./guihost.ts";
+import type { DesktopSession } from "../gui/family.ts";
+import { family } from "../gui/family.ts";
+import { fixture } from "./snapshotfixture.ts";
+import { record } from "../src/monitor-schema.ts";
+
+const entry = "../gui/window.ts";
+const { setup }: { setup(ctx: unknown, ui: unknown, clock: unknown): void } =
+  await import(entry);
+const selection = { sessionId: "root", server: "local", directory: "/one" };
+const batch = fixture().store.read({ schemaVersion: 1, sessionIds: ["root"] });
+function member(id: string, parentId?: string): DesktopSession {
+  return {
+    id,
+    agent: id + "-agent",
+    serverId: "local",
+    directory: "/one",
+    busy: true,
+    ...(parentId ? { parentId } : {}),
+  };
+}
+function signal<T>() {
+  const callbacks = new Set<(value: T) => void>();
+  return {
+    Connect(fn: (value: T) => void) {
+      callbacks.add(fn);
+      return { Disconnect: () => callbacks.delete(fn) };
+    },
+    fire(value: T) {
+      for (const fn of callbacks) fn(value);
+    },
+  };
+}
+
+function harness() {
+  const changed = signal<DesktopSession>();
+  const routeChanged = signal<typeof route>();
+  const connected = signal<boolean>();
+  const disposing = signal<void>();
+  const route = { ...selection, kind: "session" };
+  const sessions = [member("root")];
+  const calls: string[][] = [];
+  const opened: unknown[] = [];
+  const timers = new Map<
+    number,
+    { seconds: number; run: () => void | Promise<void> }
+  >();
+  let seq = 0;
+  const options = {
+    tokens: 100,
+    offline: false,
+    visibility: "visible",
+    redraws: 0,
+    wait: Promise.resolve(),
+  };
+  const services = {
+    Sessions: {
+      Changed: changed,
+      List: ({ server, directory }: typeof selection) => {
+        expect(server).toBe(route.server);
+        expect(directory).toBe(route.directory);
+        return sessions;
+      },
+      Get: (id: string) => sessions.find((s) => s.id === id),
+      Routed: () => sessions.find((s) => s.id === route.sessionId),
+    },
+    Tabs: { Open: (spec: unknown) => opened.push(spec) },
+    // The native busy-subagents scene uses a route label distinct from the server key.
+    App: {
+      Route: () => ({ ...route, server: "route-label" }),
+      RouteChanged: routeChanged,
+    },
+    Layout: { PanelState: () => options.visibility },
+    Servers: { Current: () => route.server },
+    Server: {
+      Connected: connected,
+      async RpcAsync(
+        rpc: string,
+        method: string,
+        input: { sessionIds: string[] },
+        where: typeof selection,
+      ) {
+        expect([rpc, method, where.server, where.directory]).toEqual([
+          "context-guard.monitor.v2",
+          "read",
+          route.server,
+          route.directory,
+        ]);
+        calls.push(input.sessionIds);
+        await options.wait;
+        if (options.offline) throw new Error("private");
+        const row = batch.upserts[0]!;
+        return {
+          ok: true,
+          status: 200,
+          json: {
+            output: {
+              ...batch,
+              upserts: input.sessionIds
+                .filter((id) => id !== "unmeasured")
+                .map((sessionId) => ({
+                  ...row,
+                  sessionId,
+                  measurement: {
+                    ...row.measurement!,
+                    tokens: sessionId === "root" ? 100 : options.tokens,
+                  },
+                })),
+              unavailable: input.sessionIds
+                .filter((id) => id === "unmeasured")
+                .map((sessionId) => ({ sessionId, reason: "not-monitored" })),
+            },
+          },
+        };
+      },
+    },
+  };
+  const props = () => ({ ...route, active: true, width: 280 });
+  type Props = ReturnType<typeof props>;
+  interface Spec {
+    onFocus(p: Props): Promise<void> | undefined;
+    onClose(p: Props): void;
+    render(view: unknown, p: Props): unknown;
+  }
+  let spec: Spec;
+  setup(
+    {
+      GetService: (name: keyof typeof services) => services[name],
+      CreateSignal: () => ({
+        Fire() {
+          options.redraws++;
+        },
+      }),
+      Disposing: disposing,
+      AddPanel: (p: Spec) => {
+        spec = p;
+      },
+    },
+    controls,
+    {
+      delay(seconds: number, run: () => void) {
+        timers.set(++seq, { seconds, run });
+        return seq;
+      },
+      cancel(key: number) {
+        timers.delete(key);
+      },
+    },
+  );
+  function render(active = true) {
+    return spec.render({}, { ...props(), active });
+  }
+  return {
+    changed,
+    connected,
+    disposing,
+    route,
+    routeChanged,
+    sessions,
+    options,
+    calls,
+    opened,
+    timers,
+    focus: () => spec.onFocus(props()),
+    close: () => spec.onClose(props()),
+    render,
+    text: () => JSON.stringify(render()),
+    async tick(seconds: number) {
+      expect(timers.size).toBe(1);
+      for (const [key, timer] of timers) {
+        timers.delete(key);
+        expect(timer.seconds).toBe(seconds);
+        await timer.run();
+        return;
+      }
+    },
+  };
+}
+
+function findPress(tree: unknown, key: string): () => void {
+  let press: (() => void) | undefined;
+  function visit(value: unknown) {
+    if (Array.isArray(value)) value.forEach(visit);
+    else if (record(value)) {
+      const fn = value.onPress;
+      if (value.key === key && typeof fn === "function") press = () => fn();
+      else Object.values(value).forEach(visit);
+    }
+  }
+  visit(tree);
+  if (!press) throw new Error("Missing session action");
+  return press;
+}
+
+test("Desktop follows nested agents and changing measurements without pressing Refresh", async () => {
+  const h = harness();
+  await h.focus();
+  expect(h.calls).toEqual([["root"]]);
+  expect(h.text()).not.toContain("Session family");
+  const child = member("child", "root");
+  h.sessions.push(
+    child,
+    member("nested", "child"),
+    member("sibling", "root"),
+    member("unmeasured", "root"),
+    member("unrelated"),
+    { ...member("foreign", "root"), serverId: "other" },
+    { ...member("remote", "root"), directory: "/two" },
+  );
+  for (let i = 0; i < 20; i++) h.changed.fire(child);
+  const redraws = h.options.redraws;
+  await h.tick(0.35);
+  expect(h.options.redraws).toBeGreaterThan(redraws);
+  expect(h.calls[1]).toEqual([
+    "root",
+    "child",
+    "nested",
+    "sibling",
+    "unmeasured",
+  ]);
+  expect(h.text()).toContain("nested-agent");
+  expect(h.text()).toContain("Not monitored");
+  expect(h.text()).not.toContain("foreign");
+  h.options.tokens = 400;
+  child.status = "waiting-permission";
+  await h.tick(3);
+  expect(h.text()).toContain("50.0%");
+  expect(h.text()).toContain("Permission needed");
+  const open = findPress(h.render(), "nested");
+  open();
+  expect(h.opened).toEqual([{ sessionId: "nested", server: "local" }]);
+  h.route.sessionId = "child";
+  h.routeChanged.fire(h.route);
+  open();
+  expect(h.opened).toHaveLength(1);
+  expect(h.timers.size).toBe(0);
+  h.render();
+  await h.tick(0);
+  expect(h.text()).toContain("sibling-agent");
+  expect(h.text()).toContain("root-agent");
+  h.sessions.splice(2, 1);
+  await h.tick(3);
+  expect(h.text()).not.toContain("nested-agent");
+});
+
+test("Desktop serializes changes during reads, retries and drops late responses after close", async () => {
+  const h = harness();
+  await h.focus();
+  const gate = Promise.withResolvers<void>();
+  h.options.wait = gate.promise;
+  const poll = h.tick(3);
+  expect(h.text()).toContain("12.5%");
+  expect(h.text()).not.toContain("Reading session");
+  h.changed.fire(member("root"));
+  h.changed.fire(member("root"));
+  expect(h.timers.size).toBe(0);
+  gate.resolve();
+  await poll;
+  h.options.offline = true;
+  await h.tick(0.35);
+  expect(h.text()).toContain("Retrying automatically");
+  expect(h.text()).not.toContain("12.5%");
+  h.options.offline = false;
+  await h.tick(3);
+  expect(h.text()).toContain("12.5%");
+  const late = h.tick(3);
+  h.close();
+  const count = h.options.redraws;
+  await late;
+  h.changed.fire(member("root"));
+  h.connected.fire(true);
+  expect(h.options.redraws).toBe(count);
+  expect(h.timers.size).toBe(0);
+  expect(h.calls).toHaveLength(5);
+});
+
+test("Desktop bounds family reads and stops when hidden or disposed", async () => {
+  const h = harness();
+  for (let i = 0; i < 300; i++) h.sessions.push(member("agent" + i, "root"));
+  h.route.sessionId = "agent299";
+  await h.focus();
+  expect(h.calls.map((page) => page.length)).toEqual([128, 128]);
+  expect(h.calls.flat()).toContain("agent299");
+  expect(h.text()).toContain("45 additional sessions");
+  h.options.visibility = "listed";
+  await h.tick(3);
+  expect(h.calls).toHaveLength(2);
+  h.options.visibility = "visible";
+  await h.focus();
+  h.render(false);
+  expect(h.timers.size).toBe(0);
+  await h.focus();
+  h.disposing.fire();
+  h.changed.fire(member("root"));
+  h.connected.fire(true);
+  h.render();
+  expect(h.timers.size).toBe(0);
+  expect(h.calls).toHaveLength(6);
+});
+
+test("Desktop family discovery tolerates duplicates, cycles and absent roots", () => {
+  const cycle = [
+    member("child", "root"),
+    member("root", "child"),
+    member("child", "root"),
+  ];
+  expect(family(selection, cycle).members.map((m) => m.id)).toEqual([
+    "root",
+    "child",
+  ]);
+  expect(
+    family(selection, [member("child", "root")]).members.map((m) => m.id),
+  ).toEqual(["root", "child"]);
+});
+
+test("Desktop drops a disconnected read and immediately recovers on reconnect", async () => {
+  const h = harness();
+  await h.focus();
+  const wait = Promise.withResolvers<void>();
+  h.options.wait = wait.promise;
+  const late = h.tick(3);
+  h.connected.fire(false);
+  expect(h.text()).toContain("Last known enforcement");
+  expect(h.text()).not.toContain("12.5%");
+  wait.resolve();
+  await late;
+  expect(h.text()).not.toContain("12.5%");
+  h.connected.fire(true);
+  expect(h.calls).toHaveLength(3);
+  await Bun.sleep(0);
+  expect(h.text()).toContain("12.5%");
+  expect(h.timers.size).toBe(1);
+});
+
+test("Desktop distinguishes concurrent agents with the same name and ignores foreign activity", async () => {
+  const h = harness();
+  h.sessions.push(
+    { ...member("ses_123456", "root"), agent: "Explore" },
+    { ...member("ses_654321", "root"), agent: "Explore" },
+  );
+  await h.focus();
+  expect(h.text()).toContain('"123456"');
+  expect(h.text()).toContain('"654321"');
+  h.changed.fire({ ...member("stranger", "root"), serverId: "remote" });
+  h.changed.fire(member("unrelated"));
+  await h.tick(3);
+  expect(h.calls).toHaveLength(2);
+});
+
+test("Desktop rejects a routed session owned by another server even with matching ID", async () => {
+  const h = harness();
+  h.sessions[0]!.serverId = "other";
+  await h.focus();
+  h.render();
+  expect(h.calls).toHaveLength(0);
+  expect(h.timers.size).toBe(0);
+  h.sessions[0]!.serverId = "local";
+  await h.focus();
+  expect(h.calls).toEqual([["root"]]);
+  h.route.server = "remote";
+  h.routeChanged.fire(h.route);
+  expect(h.timers.size).toBe(0);
+});

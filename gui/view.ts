@@ -1,5 +1,6 @@
-import ui from "@opencode/ui";
-import { details, type Panel } from "./panel.ts";
+import type host from "@opencode/ui";
+import type { FamilyReading } from "./family.ts";
+import { details, refreshSeconds, type Panel } from "./panel.ts";
 import type { ContextSnapshot, MonitorHealth } from "../src/snapshot-types.ts";
 
 const card = {
@@ -25,15 +26,17 @@ const pressures = {
   unknown: { text: "Unknown", tone: undefined, color: "text-weak" },
 } as const;
 
-function caption(text: string, color: ui.Color = "text-weak") {
+type UI = typeof host;
+function caption(ui: UI, text: string, color: host.Color = "text-weak") {
   return ui.text(text, { size: 12, color, wrap: true });
 }
 
-function heading(text: string) {
+function heading(ui: UI, text: string) {
   return ui.text(text, { size: 13, weight: "semibold", color: "text-strong" });
 }
 
 function sessionCard(
+  ui: UI,
   row: ContextSnapshot,
   now: number,
   health: MonitorHealth,
@@ -69,7 +72,7 @@ function sessionCard(
       ),
     ]),
     ui.divider(),
-    caption("Input context at last refresh"),
+    caption(ui, "Input context"),
     ui.row(
       { align: "center", gap: 8, wrap: true, justify: "between", w: "full" },
       [
@@ -81,7 +84,7 @@ function sessionCard(
         ),
         ui.col({ gap: 2 }, [
           ui.text(d.occupancy, { size: 12, mono: true, wrap: true }),
-          d.remaining && caption(d.remaining),
+          d.remaining && caption(ui, d.remaining),
         ]),
       ],
     ),
@@ -102,18 +105,18 @@ function sessionCard(
     ]),
     ui.row({ w: "full", wrap: true, gap: 6, justify: "between" }, [
       ui.text("Trigger " + d.trigger, { size: 12, tabular: true, wrap: true }),
-      d.distance && caption(d.distance, color),
+      d.distance && caption(ui, d.distance, color),
     ]),
-    caption(d.source, d.stale ? "status-warning" : "text-weak"),
+    caption(ui, d.source, d.stale ? "status-warning" : "text-weak"),
     ui.divider(),
-    heading("Compaction"),
-    caption(d.compaction),
+    heading(ui, "Compaction"),
+    caption(ui, d.compaction),
     ...(row.compaction.verification?.warnings ?? []).map((warning) =>
-      caption(warning.replaceAll("-", " "), "status-danger"),
+      caption(ui, warning.replaceAll("-", " "), "status-danger"),
     ),
     d.performanceStatus && ui.divider(),
-    d.performanceStatus && heading("Performance"),
-    d.performanceStatus && caption(d.performanceStatus),
+    d.performanceStatus && heading(ui, "Performance"),
+    d.performanceStatus && caption(ui, d.performanceStatus),
     d.performance.length > 0 &&
       ui.row(
         { w: "full", gap: 6, wrap: true },
@@ -143,10 +146,168 @@ function sessionCard(
   ]);
 }
 
+function familyCard(
+  ui: UI,
+  rows: FamilyReading[],
+  current: string,
+  omitted: number,
+  open: (id: string) => void,
+) {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const name = row.agent ?? row.snapshot?.agent;
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const running = rows.filter((r) => r.status === "Running").length;
+  return ui.frame(card, [
+    ui.row(
+      { w: "full", align: "center", justify: "between", gap: 6, wrap: true },
+      [
+        heading(ui, "Session family · " + rows.length),
+        caption(ui, running + " running", running ? "accent" : "text-weak"),
+      ],
+    ),
+    ui.col(
+      {
+        w: "full",
+        gap: 4,
+        ...(rows.length > 4 ? { maxH: 300, scrollY: true } : {}),
+      },
+      rows.map(({ id, depth, status, agent, model, snapshot, usage }) => {
+        const selected = id === current;
+        const name = agent ?? snapshot?.agent;
+        const percent = usage.utilizationPercent;
+        const { color, text } = pressures[usage.pressure];
+        const stale = usage.freshness === "stale";
+        const label =
+          percent === undefined
+            ? "—"
+            : (snapshot?.measurement?.confidence === "approximate" ? "≈" : "") +
+              percent.toFixed(1) +
+              "%";
+        const phase = snapshot?.compaction.phase;
+        const warning = snapshot?.compaction.verification?.warnings.length;
+        const activity =
+          phase && phase !== "idle"
+            ? phase === "accepted"
+              ? "Pending start"
+              : phase.replaceAll("-", " ")
+            : undefined;
+        const pressure = stale
+          ? "Stale"
+          : !snapshot
+            ? "Not monitored"
+            : usage.pressure === "near" || usage.pressure === "crossed"
+              ? text
+              : undefined;
+        const danger =
+          status === "Failed" ||
+          phase === "blocked" ||
+          phase === "uncertain" ||
+          !!warning;
+        return ui.row(
+          {
+            key: id,
+            w: "full",
+            gap: 4,
+            align: "center",
+            radius: 6,
+            fill: selected ? "surface-2" : "surface-1",
+            hover: "surface-hover",
+            onPress: () => open(id),
+          },
+          [
+            depth > 0 &&
+              ui.col({ w: Math.min(depth, 4) * 8, align: "end" }, [
+                ui.text("↳", { size: 11, color: "text-weak" }),
+              ]),
+            ui.col({ grow: 1, shrink: true, minW: 0, gap: 3, pad: 5 }, [
+              ui.row({ w: "full", gap: 6, align: "center" }, [
+                ui.text((selected ? "● " : "") + (name ?? id), {
+                  grow: 1,
+                  minW: 0,
+                  shrink: true,
+                  truncate: true,
+                  weight: "semibold",
+                  size: 12,
+                  color: selected ? "accent" : "text-strong",
+                }),
+                name &&
+                  (counts.get(name) ?? 0) > 1 &&
+                  ui.text(id.slice(-6), {
+                    size: 10,
+                    mono: true,
+                    color: "text-weak",
+                  }),
+                ui.text(label, {
+                  tabular: true,
+                  weight: "semibold",
+                  size: 12,
+                  color: stale ? "status-warning" : color,
+                }),
+              ]),
+              ui.row({ w: "full", gap: 6, align: "center" }, [
+                ui.text(status, {
+                  size: 11,
+                  color: danger
+                    ? "status-danger"
+                    : status === "Running"
+                      ? "accent"
+                      : status === "Idle"
+                        ? "text-weak"
+                        : "status-warning",
+                }),
+                ui.text(model ?? snapshot?.model ?? "Model unknown", {
+                  size: 11,
+                  grow: 1,
+                  minW: 0,
+                  shrink: true,
+                  truncate: true,
+                  color: "text-weak",
+                }),
+              ]),
+              ui.col({ w: "full", h: 4, radius: 2, fill: "surface-3" }, [
+                percent !== undefined &&
+                  ui.col({
+                    h: 4,
+                    w: `${Math.min(percent, 100)}%`,
+                    radius: 2,
+                    fill: color,
+                  }),
+              ]),
+              (pressure || activity || !!warning) &&
+                caption(
+                  ui,
+                  [
+                    pressure,
+                    activity,
+                    warning ? "Verification warning" : undefined,
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
+                  danger ? "status-danger" : stale ? "status-warning" : color,
+                ),
+            ]),
+          ],
+        );
+      }),
+    ),
+    omitted > 0 &&
+      caption(
+        ui,
+        omitted + " additional sessions outside the display limit",
+        "status-warning",
+      ),
+    caption(ui, "Select a session to open it."),
+  ]);
+}
+
 export function renderPanel(
+  ui: UI,
   state: ReturnType<Panel["view"]>,
   width: number,
   refresh: () => Promise<void> | undefined,
+  open: (id: string) => void,
 ) {
   const narrow = width < 340;
   const health = state?.health;
@@ -156,14 +317,20 @@ export function renderPanel(
     [
       ui.row({ w: "full", align: "center", gap: 8, wrap: true }, [
         ui.icon("shield", { size: 18, color: "accent" }),
-        ui.text("Context Guard", {
-          size: narrow ? 13 : 15,
-          weight: "semibold",
-        }),
+        ui.col({ gap: 1 }, [
+          ui.text("Context Guard", {
+            size: narrow ? 13 : 15,
+            weight: "semibold",
+          }),
+          ui.text("Auto-refresh · " + refreshSeconds + "s", {
+            size: 11,
+            color: "text-weak",
+          }),
+        ]),
         ui.spacer({ grow: 1 }),
         ui.button({
           text: "Refresh",
-          loading: state?.loading ?? false,
+          loading: !!state?.loading && state.generatedAt === undefined,
           onPress: refresh,
         }),
       ]),
@@ -181,6 +348,7 @@ export function renderPanel(
               },
               [
                 heading(
+                  ui,
                   state.generatedAt === undefined
                     ? "Last known enforcement"
                     : "Enforcement",
@@ -190,21 +358,29 @@ export function renderPanel(
             ),
             ...health.reasons.map((reason) =>
               caption(
+                ui,
                 reason.replaceAll("-", " "),
                 suspended ? "status-warning" : "text-weak",
               ),
             ),
           ],
         ),
-      !state
-        ? ui.frame(card, [caption("Refresh to read this session.")])
-        : state.loading
-          ? ui.shimmer("Reading session…")
-          : state.error
-            ? ui.frame(card, [caption(state.error, "status-warning")])
-            : state.row && health && state.generatedAt !== undefined
-              ? sessionCard(state.row, state.generatedAt, health, narrow)
-              : null,
+      state?.family &&
+        state.family.length > 1 &&
+        familyCard(
+          ui,
+          state.family,
+          state.selection.sessionId,
+          state.omitted ?? 0,
+          open,
+        ),
+      !state || (state.loading && !state.row && !state.error)
+        ? ui.shimmer("Reading session…")
+        : state.error
+          ? ui.frame(card, [caption(ui, state.error, "status-warning")])
+          : state.row && health && state.generatedAt !== undefined
+            ? sessionCard(ui, state.row, state.generatedAt, health, narrow)
+            : null,
     ],
   );
 }

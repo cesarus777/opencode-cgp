@@ -113,7 +113,9 @@ This checkout builds a read-only **Context Guard** session tab for the experimen
 
 The session card shows input tokens against effective input capacity. The vertical line marks the policy trigger. The bar turns amber near the trigger and red when the policy condition is met. The badge and token distance describe the same threshold without relying on color. Stale readings stay visible in a muted bar, and unknown readings have no percentage. The panel also shows enforcement, compaction and available throughput and first-token timing. An accepted request is pending until the server reports further lifecycle evidence.
 
-The panel takes a snapshot on focus. Select **Refresh** for new readings or to retry after reconnecting. Age and performance refer to the last snapshot. No event subscription or background polling is required. See [Desktop validation](docs/testing.md#experimental-desktop-panel) for the tested boundary and host checks.
+Open the panel once. It reads immediately, follows Desktop session changes and checks again three seconds after each completed read. **Refresh** requests an immediate reading. During a read, the previous frame stays visible. Lost connections clear obsolete readings, retain the last known enforcement notice and retry automatically.
+
+**Session family** appears when Desktop knows related sessions on the same server in the same workspace folder. Open any row to switch sessions. The tree shows the current session, its ancestors, siblings and nested subagents, including activity, model, input usage and pressure. Sessions without monitor data keep their activity status. The panel shows up to 256 sessions and reports omissions. See [Desktop validation](docs/testing.md#experimental-desktop-panel) for coverage and host limitations.
 
 ## Standalone terminal dashboard
 
