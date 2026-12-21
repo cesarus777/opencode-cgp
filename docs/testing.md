@@ -210,7 +210,7 @@ The preview calls the real `renderPanel` through the same simulated host as the 
 
 ### Native Desktop checks
 
-Run `bun run test:gui-native /absolute/path/to/opencode-desktop` with a Desktop executable supporting Rune’s `busy-subagents` scene and a Vulkan adapter on Linux. A software adapter can be selected with `VK_DRIVER_FILES`. The harness isolates its home and plugin directory, opens the panel in a synthetic scene, waits four virtual seconds and checks the native UI tree for the family and updated readings without input. It saves `.artifacts/gui-preview/native.png`. The test entry in `gui/preview.ts` injects monitor results. Desktop supplies the real session inventory, route, clock, signals and widgets. Only `gui/init.ts` ships.
+Run `bun run test:gui-native /absolute/path/to/opencode-desktop` with a Desktop executable supporting Rune’s `busy-subagents` scene and a Vulkan adapter on Linux. A software adapter can be selected with `VK_DRIVER_FILES`. The harness isolates its home and plugin directory, runs `context-guard.show` through Desktop’s command service in a synthetic scene, waits four virtual seconds and checks the native UI tree for the family and updated readings without input. It saves `.artifacts/gui-preview/native.png`. The test entry in `gui/preview.ts` injects monitor results. This checks command dispatch and panel rendering. The window test checks slash registration. Neither test types into the composer. Desktop supplies the real session inventory, route, clock, signals and widgets. Only `gui/init.ts` ships.
 
 This check exposed a route whose `App.Route().server` value differed from the key used for RPC. Use `Servers.Current()` and the routed session’s `serverId` to check ownership.
 

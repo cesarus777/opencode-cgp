@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Open the Desktop session panel with `/context-guard` or **Open Context Guard** in the command palette.
+
 ## 0.7.2 — 2026-12-21
 
 - Automatically refresh the experimental Desktop panel and show nested subagent activity.

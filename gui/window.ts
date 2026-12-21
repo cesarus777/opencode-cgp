@@ -136,6 +136,15 @@ export function setup(
     stop();
     for (const connection of connections) connection.Disconnect();
   });
+  ctx.AddCommand({
+    id: "show",
+    title: "Open Context Guard",
+    description: "View context usage, compaction and subagent activity",
+    section: "session",
+    requiresSession: true,
+    slash: { name: "context-guard" },
+    run: () => layout.OpenPanel("monitor"),
+  });
   ctx.AddPanel({
     id: "monitor",
     title: "Context Guard",

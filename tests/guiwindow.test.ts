@@ -54,6 +54,15 @@ function harness() {
     redraws: 0,
     wait: Promise.resolve(),
   };
+  interface Command {
+    id: string;
+    title: string;
+    requiresSession: boolean;
+    slash: { name: string };
+    run(): void;
+  }
+  let command: Command;
+  let focused: Promise<void> | undefined;
   const services = {
     Sessions: {
       Changed: changed,
@@ -71,7 +80,13 @@ function harness() {
       Route: () => ({ ...route, server: "route-label" }),
       RouteChanged: routeChanged,
     },
-    Layout: { PanelState: () => options.visibility },
+    Layout: {
+      PanelState: () => options.visibility,
+      OpenPanel(id: string) {
+        expect(id).toBe(spec.id);
+        focused = spec.onFocus(props());
+      },
+    },
     Servers: { Current: () => route.server },
     Server: {
       Connected: connected,
@@ -119,6 +134,7 @@ function harness() {
   const props = () => ({ ...route, active: true, width: 280 });
   type Props = ReturnType<typeof props>;
   interface Spec {
+    id: string;
     onFocus(p: Props): Promise<void> | undefined;
     onClose(p: Props): void;
     render(view: unknown, p: Props): unknown;
@@ -133,6 +149,9 @@ function harness() {
         },
       }),
       Disposing: disposing,
+      AddCommand: (c: Command) => {
+        command = c;
+      },
       AddPanel: (p: Spec) => {
         spec = p;
       },
@@ -162,6 +181,13 @@ function harness() {
     calls,
     opened,
     timers,
+    get command() {
+      return command;
+    },
+    invoke() {
+      command.run();
+      return focused;
+    },
     focus: () => spec.onFocus(props()),
     close: () => spec.onClose(props()),
     render,
@@ -192,6 +218,33 @@ function findPress(tree: unknown, key: string): () => void {
   if (!press) throw new Error("Missing session action");
   return press;
 }
+
+test("Desktop slash and palette command focus the routed session with one refresh timer", async () => {
+  const h = harness();
+  expect(h.command).toMatchObject({
+    id: "show",
+    title: "Open Context Guard",
+    requiresSession: true,
+    slash: { name: "context-guard" },
+  });
+  expect(h.calls).toHaveLength(0);
+  await h.invoke();
+  expect(h.calls).toEqual([["root"]]);
+  await h.invoke();
+  await h.tick(3);
+  h.close();
+  expect(h.timers.size).toBe(0);
+  h.sessions.push(member("child", "root"));
+  h.route.sessionId = "child";
+  h.routeChanged.fire(h.route);
+  h.options.tokens = 400;
+  await h.invoke();
+  expect(h.text()).toContain("400 / 800 tokens");
+  expect(h.calls.at(-1)).toEqual(["root", "child"]);
+  expect(h.opened).toHaveLength(0);
+  h.close();
+  expect(h.timers.size).toBe(0);
+});
 
 test("Desktop follows nested agents and changing measurements without pressing Refresh", async () => {
   const h = harness();

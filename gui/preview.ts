@@ -26,5 +26,9 @@ export default plugin.defineWindow((ctx) => {
     }));
     return { ok: true, status: 200, json: { ...batch, upserts } };
   });
-  task.defer(() => ctx.GetService("Layout").OpenPanel("monitor"));
+  // Allow the scene to register session commands before the next frame.
+  task.delay(0.25, () => {
+    if (!ctx.GetService("Commands").Run("context-guard.show"))
+      throw new Error("Context Guard command unavailable");
+  });
 });

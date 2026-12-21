@@ -109,7 +109,7 @@ Each command's help explains its inputs and shows an example. In a source checko
 
 ## Experimental Desktop panel
 
-This checkout builds a read-only **Context Guard** session tab for the experimental Desktop GUI contract 1.22. Run `bun run build` and use the local package with its server plugin enabled. The `./gui-experimental` export points to `dist/gui/plugin.toml`. Desktop needs the **server-rpc** capability. Open a session and choose **Context Guard** from the panel launcher. The browser build cannot load this plugin folder.
+This checkout builds a read-only **Context Guard** session tab for the experimental Desktop GUI contract 1.22. Run `bun run build` and use the local package with its server plugin enabled. The `./gui-experimental` export points to `dist/gui/plugin.toml`. Desktop needs the **server-rpc** capability. In an open session, enter `/context-guard`, choose **Open Context Guard** from the command palette, or select **Context Guard** in the panel launcher. All three open the same session tab. The browser build cannot load this plugin folder.
 
 The session card shows input tokens against effective input capacity. The vertical line marks the policy trigger. The bar turns amber near the trigger and red when the policy condition is met. The badge and token distance describe the same threshold without relying on color. Stale readings stay visible in a muted bar, and unknown readings have no percentage. The panel also shows enforcement, compaction and available throughput and first-token timing. An accepted request is pending until the server reports further lifecycle evidence.
 
