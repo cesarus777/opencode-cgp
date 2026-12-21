@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.7.3 — 2026-12-21
+
+- Keep confirmed context usage across session pauses and evaluate fresh restored usage on the first context hook. Snapshot reads remain observational.
+- Let live step results take precedence over slow transcript reads. Protect pending enforcement lookups when snapshot traffic reaches the session limit.
+- Expand Desktop metric charts and improve caption contrast on raised surfaces.
 
 - Open the Desktop session panel with `/context-guard` or **Open Context Guard** in the command palette.
 
