@@ -28,7 +28,8 @@ test("Desktop uses the TUI capacity, stale boundary and pending admission semant
   expect(d.utilizationPercent).toBe(12.5);
   expect(d.remaining).toBe("700 remaining");
   expect(d.marker).toBe(12.5);
-  expect(d.trigger).toContain(">= 100 tokens · crossed");
+  expect(d.trigger).toBe(">= 100 tokens");
+  expect(d.pressure).toBe("crossed");
   expect(d.stale).toBe(false);
   expect(measurementLabel(tui)).toBe("Provider reported");
   expect(d.source).toContain(measurementLabel(tui));
@@ -37,7 +38,7 @@ test("Desktop uses the TUI capacity, stale boundary and pending admission semant
   const stale = details(row, 2001, 1000);
   expect(stale.stale).toBe(true);
   expect(stale.utilizationPercent).toBe(tui.utilizationPercent);
-  expect(stale.trigger).not.toContain("crossed");
+  expect(stale.pressure).toBe("unknown");
   expect(
     details({ ...row, model: "changed" }, 1000, 1000).utilizationPercent,
   ).toBeUndefined();
@@ -69,10 +70,10 @@ test("missing usage stays unknown and partial performance preserves zeroes", () 
   );
   expect(d.source).toBe("Usage unknown");
   expect(d.remaining).toBeUndefined();
+  expect(d.performanceStatus).toBe("streaming · partial · estimated");
   expect(d.performance).toEqual([
-    "streaming · partial · estimated",
-    "Live 0.0 tokens/s",
-    "First token 0 ms",
+    { label: "Live", value: "0.0 tokens/s" },
+    { label: "First token", value: "0 ms" },
   ]);
 });
 
@@ -187,4 +188,42 @@ test("focus and retry issue only directory-scoped monitor reads for the selected
     { server: "local", directory: "/one", timeout: 5 },
   ];
   expect(calls).toEqual([read, read]);
+});
+
+test("Desktop pressure and threshold distance follow the policy comparison and freshness", () => {
+  const row = snapshot().upserts[0]!;
+  function read(tokens: number, comparison: ">" | ">=" = ">=", now = 1000) {
+    return details(
+      {
+        ...row,
+        measurement: { ...row.measurement!, tokens },
+        policy: { ...row.policy, comparison },
+      },
+      now,
+      1000,
+    );
+  }
+  expect(read(89)).toMatchObject({
+    pressure: "normal",
+    distance: "11 tokens below threshold",
+  });
+  expect(read(90).pressure).toBe("near");
+  expect(read(99).distance).toBe("1 token below threshold");
+  expect(read(100, ">")).toMatchObject({
+    pressure: "near",
+    distance: "At threshold",
+  });
+  expect(read(100)).toMatchObject({
+    pressure: "crossed",
+    distance: "At threshold",
+  });
+  expect(read(810)).toMatchObject({
+    utilizationPercent: 101.25,
+    distance: "710 tokens above threshold",
+  });
+  expect(read(110, ">=", 2001)).toMatchObject({
+    pressure: "unknown",
+    distance: undefined,
+    stale: true,
+  });
 });

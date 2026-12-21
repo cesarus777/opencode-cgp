@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1 — 2026-12-21
+
+- Redesign the experimental Desktop panel with responsive session and enforcement cards, compact performance tiles, and separate verification warnings.
+- Show pressure badges and token distance to the trigger alongside the capacity bar. Keep stale estimates visible without assigning current pressure.
+- Check the rendered panel at 280 and 480 points with simulated Desktop controls. Native Desktop rendering remains [unverified](docs/testing.md#experimental-desktop-panel).
+
 ## 0.7.0 — 2026-12-20
 
 - Add an experimental read-only Context Guard panel for OpenCode Desktop. View input occupancy, policy trigger, measurement age, enforcement, compaction and available performance metrics.

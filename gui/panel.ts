@@ -122,7 +122,8 @@ export class Panel {
 }
 
 export function details(row: ContextSnapshot, now: number, staleMs: number) {
-  const { freshness, utilizationPercent, pressure } = metric(row, now, staleMs);
+  const { freshness, utilizationPercent, pressure, triggerDeltaTokens } =
+    metric(row, now, staleMs);
   const m = row.measurement;
   const capacity = row.capacityTokens;
   const used = m && freshness !== "invalid" ? m.tokens : undefined;
@@ -144,27 +145,19 @@ export function details(row: ContextSnapshot, now: number, staleMs: number) {
       ? "Unknown"
       : t <= 0
         ? "Incompatible with capacity"
-        : row.policy.comparison +
-          " " +
-          t +
-          " tokens" +
-          (pressure === "unknown" ? "" : " · " + pressure);
+        : row.policy.comparison + " " + t + " tokens";
   const phase = row.compaction.phase;
   const compaction = [
     phase === "accepted"
       ? "Accepted · pending start"
       : phase.replaceAll("-", " "),
     row.compaction.blockedReason,
-    ...(row.compaction.verification?.warnings ?? []),
   ]
     .filter(Boolean)
     .join(" · ");
   const p = row.performance;
-  const performance: string[] = [];
+  const performance: { label: string; value: string }[] = [];
   if (p) {
-    performance.push(
-      p.status + (p.partial ? " · partial" : "") + " · " + p.tokenSource,
-    );
     for (const [label, value] of [
       ["Live", p.liveTps],
       ["Last request", p.latestRequestTps],
@@ -172,15 +165,32 @@ export function details(row: ContextSnapshot, now: number, staleMs: number) {
       ["Session average", p.averageSessionTps],
     ] as const) {
       if (value !== undefined)
-        performance.push(label + " " + value.toFixed(1) + " tokens/s");
+        performance.push({ label, value: value.toFixed(1) + " tokens/s" });
     }
     if (p.ttftMs !== undefined)
-      performance.push("First token " + Math.round(p.ttftMs) + " ms");
+      performance.push({
+        label: "First token",
+        value: Math.round(p.ttftMs) + " ms",
+      });
   }
   return {
+    pressure,
+    distance:
+      pressure === "unknown" || triggerDeltaTokens === undefined
+        ? undefined
+        : triggerDeltaTokens === 0
+          ? "At threshold"
+          : Math.abs(triggerDeltaTokens) +
+            (Math.abs(triggerDeltaTokens) === 1 ? " token" : " tokens") +
+            (triggerDeltaTokens > 0 ? " below threshold" : " above threshold"),
     source,
     trigger,
     compaction,
+    performanceStatus:
+      p &&
+      [p.status, p.partial && "partial", p.tokenSource]
+        .filter(Boolean)
+        .join(" · "),
     performance,
     utilizationPercent,
     marker:

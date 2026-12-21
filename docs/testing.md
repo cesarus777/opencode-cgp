@@ -196,7 +196,7 @@ Build first with `bun run build`, then run `bun run test:preservation-live /abso
 
 ## Experimental Desktop panel
 
-`bun run typecheck` checks the window entry separately against the 2.6.6 GUI declarations. The server and TUI still use the 2.0.29 SDK. `bun test tests/gui.test.ts` exercises the shared monitor schema, snapshot fixture, occupancy calculation, selection changes, delayed reads and retry behavior. `bun run test:package` checks that the installed package resolves the manifest and contains the bundled entry without GUI development dependencies.
+`bun run typecheck` checks the window entry separately against the 2.6.6 GUI declarations. The server and TUI still use the 2.0.29 SDK. `bun test tests/gui.test.ts` exercises the shared monitor schema, snapshot fixture, occupancy calculation, selection changes, delayed reads and retry behavior. `bun test tests/guiview.test.ts` checks the rendered UI tree at 280 and 480 points with mocked Desktop controls, including stale estimates and failed refreshes. `bun run test:package` checks that the installed package resolves the manifest and contains the bundled entry without GUI development dependencies.
 
 A disposable OpenCode 2.6.6 server returned valid monitor v2 results under `output` for root and child sessions on focus and refresh. This check substituted UI functions and an SDK bridge for Desktop. It exercised the built panel against unmeasured sessions. An earlier SDK probe timed out waiting for changed events. Desktop event delivery remains unverified.
 
