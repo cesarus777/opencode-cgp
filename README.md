@@ -163,7 +163,7 @@ The location editor's Tab key cycles up to four remembered owning directories; t
 
 Usable input is `min(positive limit.input, limit.context − output reservation)` when both constraints are known. Without an explicit input limit, the context-minus-reservation budget is used. Reservation defaults to positive `limit.output`; `safety.outputReserveTokens` can explicitly override this accounting assumption. Unknown limits are not fabricated. Absolute thresholds still work without model metadata; relative decisions abstain. Model metadata is never mutated.
 
-A provider measurement refers to its **completed request**, not the next assembled prompt. Prompt tokens include uncached input plus cache reads and writes; output and reasoning are separate. Approximate fallback measurements are visibly labeled. See [configuration and accounting](docs/configuration.md).
+A provider measurement refers to its **completed request**, not the next assembled prompt. Prompt tokens include uncached input plus cache reads and writes; output and reasoning are separate. Guard keeps the last confirmed count during pauses and in-flight requests. If no count is available, occupancy stays unknown until OpenCode reports usage. See [configuration and accounting](docs/configuration.md).
 
 ## Native TUI
 

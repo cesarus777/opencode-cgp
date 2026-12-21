@@ -432,6 +432,69 @@ function storedUsage(
   };
 }
 
+test("resuming keeps confirmed usage until OpenCode reports a newer measurement", async () => {
+  const f = fixture();
+  const ids = ["held", "updated", "empty"];
+  for (const id of ids) f.add(id);
+  const previous = storedUsage("previous");
+  for (const id of ["held", "updated"]) f.contexts.set(id, [previous]);
+  const cleanup = await setup(f.host, f.sink);
+  try {
+    await f.read(["held", "updated"]);
+    f.contexts.set("held", []);
+    f.contexts.set("updated", [
+      previous,
+      {
+        ...storedUsage("newer", Date.now() - 1000),
+        tokens: { ...zero, input: 152000 },
+      },
+    ]);
+    f.contextReads.length = 0;
+    for (const sessionID of ids)
+      await f.hooks.get("context")?.({
+        sessionID,
+        agent: "build",
+        model: previous.model,
+        system: ["x".repeat(600000)],
+        messages: [],
+        tools: [],
+      } as never);
+    await until(() => f.contextReads.length === 3);
+    const result = await f.read(ids);
+    if (!isResult(result)) throw new Error("Invalid snapshot");
+    const measurement = (id: string) =>
+      result.upserts.find((row) => row.sessionId === id)?.measurement;
+    expect(measurement("held")?.tokens).toBe(150000);
+    expect(measurement("held")?.at).toBe(previous.time.completed);
+    expect(measurement("updated")?.tokens).toBe(152000);
+    expect(measurement("empty")).toBeUndefined();
+    expect(f.calls).toHaveLength(0);
+    expect(
+      f.logs.some(
+        (e) => e.session?.usage.current?.confidence === "approximate",
+      ),
+    ).toBe(false);
+    f.step("held", 0, "missing");
+    await until(() =>
+      f.logs.some((e) => e.type === "provider-usage-unavailable"),
+    );
+    const held = await f.read(["held"]);
+    expect(isResult(held) && held.upserts[0]?.measurement).toEqual(
+      measurement("held"),
+    );
+    f.step("held", 12345, "confirmed");
+    await until(() =>
+      f.logs.some((e) => e.session?.usage.current?.requestId === "confirmed"),
+    );
+    const latest = await f.read(["held"]);
+    expect(isResult(latest) && latest.upserts[0]?.measurement?.tokens).toBe(
+      12345,
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
 test("snapshot reads restore idle root and child usage once without admitting compaction", async () => {
   const f = fixture();
   f.add("root");

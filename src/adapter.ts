@@ -24,7 +24,6 @@ import type { SessionContext } from "@opencode/plugin/promise/session";
 import { parseConfig } from "./config.ts";
 import { ContextMonitor, promptTokens } from "./monitor.ts";
 import { CompactionScheduler } from "./scheduler.ts";
-import { estimate } from "./estimate.ts";
 import { decodeRecovery, encodeRecovery } from "./recovery.ts";
 import { JsonlTelemetrySink, defaultPath } from "./telemetry.ts";
 import type { Identity, ModelLimits, TelemetrySink } from "./types.ts";
@@ -369,109 +368,114 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
       AbortSignal.timeout(5000),
     ]);
     await Promise.all(
-      ids.map((id) =>
-        serialized(id, async () => {
-          if (readSignal.aborted || !ctx.session.context) return;
-          const existing = activeMonitor.sessions.get(id);
-          if (
-            existing?.usage.current ||
-            existing?.active ||
-            (existing?.usage.modelRequests ?? 0) > 0 ||
-            recoveries.has(id)
-          )
-            return;
-          if (
-            existing &&
-            (existing.compaction.phase !== "idle" ||
-              existing.compaction.lastAttempt !== undefined ||
-              existing.compaction.lastCompleted !== undefined ||
-              existing.compaction.failures > 0)
-          )
-            return;
-          if (Date.now() - (usageReads.get(id) ?? 0) < 30000) return;
-          // Bound negative lookups as well as resident session bookkeeping.
-          if (usageReads.size >= config.safety.maxSessions) {
-            const oldest = usageReads.keys().next().value;
-            if (oldest !== undefined) usageReads.delete(oldest);
-          }
-          usageReads.set(id, Date.now());
-          try {
-            const info = await ctx.session.get(
-              { sessionID: id },
-              { signal: readSignal },
-            );
-            if (info.location.directory !== ctx.location.directory) return;
-            const messages = await ctx.session.context(
-              { sessionID: id },
-              { signal: readSignal },
-            );
-            // Match native usage selection: exclude reverted messages and everything
-            // at/before the last completed compaction. Do not fall back to session totals.
-            const boundary = info.revert?.messageID;
-            const end = boundary
-              ? messages.findIndex((m) => m.id === boundary)
-              : messages.length;
-            if (end < 0) return;
-            const compacted = messages.findLastIndex(
-              (m, index) =>
-                index < end &&
-                m.type === "compaction" &&
-                m.status === "completed",
-            );
-            const message = messages.findLast(
-              (m, index) =>
-                index > compacted &&
-                index < end &&
-                m.type === "assistant" &&
-                m.tokens !== undefined,
-            );
-            if (message?.type !== "assistant" || !message.tokens) return;
-            const tokens = promptTokens(message.tokens);
-            const model = `${message.model.providerID}/${message.model.id}`;
-            const at = message.time.completed ?? message.time.streamed;
-            if (
-              tokens === undefined ||
-              at === undefined ||
-              !Number.isFinite(at) ||
-              at < 0 ||
-              at > Date.now()
-            )
-              return;
-            if (
-              info.model &&
-              model !== `${info.model.providerID}/${info.model.id}`
-            )
-              return;
-            await refreshModels(!models.has(model), readSignal);
-            const s = await discover(id, readSignal);
-            if (
-              !s ||
-              (s.model && s.model !== model) ||
-              s.usage.current ||
-              readSignal.aborted
-            )
-              return;
-            // Sessions using defaults may have no explicit selection. The stored
-            // assistant still identifies the model that produced this measurement.
-            activeMonitor.touch({ sessionId: id, model }, models.get(model));
-            s.usage.current = {
-              tokens,
-              at,
-              model,
-              provenance: "provider-normalized",
-              confidence: "reported",
-              scope: "completed-request",
-              requestId: message.id,
-            };
-            s.usage.peak = Math.max(s.usage.peak, tokens);
-            store.mark(id);
-          } catch {
-            // Missing sessions or usage leave an explicit unknown; never expose content/errors.
-          }
-        }),
-      ),
+      ids.map((id) => serialized(id, () => restoreUsage(id, readSignal))),
     );
   };
+  // Called within the session queue. On resume, only advance the last
+  // confirmed reading, even when the current step has already started.
+  async function restoreUsage(
+    id: string,
+    readSignal: AbortSignal,
+    resume = false,
+  ) {
+    if (readSignal.aborted || !ctx.session.context) return;
+    const existing = activeMonitor.sessions.get(id);
+    if (
+      (!resume &&
+        (existing?.usage.current ||
+          existing?.active ||
+          (existing?.usage.modelRequests ?? 0) > 0)) ||
+      recoveries.has(id)
+    )
+      return;
+    if (
+      existing &&
+      (existing.compaction.phase !== "idle" ||
+        existing.compaction.lastAttempt !== undefined ||
+        existing.compaction.lastCompleted !== undefined ||
+        existing.compaction.failures > 0)
+    )
+      return;
+    if (Date.now() - (usageReads.get(id) ?? 0) < 30000) return;
+    // Bound negative lookups as well as resident session bookkeeping.
+    if (usageReads.size >= config.safety.maxSessions) {
+      const oldest = usageReads.keys().next().value;
+      if (oldest !== undefined) usageReads.delete(oldest);
+    }
+    usageReads.set(id, Date.now());
+    try {
+      const info = await ctx.session.get(
+        { sessionID: id },
+        { signal: readSignal },
+      );
+      if (info.location.directory !== ctx.location.directory) return;
+      const messages = await ctx.session.context(
+        { sessionID: id },
+        { signal: readSignal },
+      );
+      // Match native usage selection: exclude reverted messages and everything
+      // at/before the last completed compaction. Do not fall back to session totals.
+      const boundary = info.revert?.messageID;
+      const end = boundary
+        ? messages.findIndex((m) => m.id === boundary)
+        : messages.length;
+      if (end < 0) return;
+      const compacted = messages.findLastIndex(
+        (m, index) =>
+          index < end && m.type === "compaction" && m.status === "completed",
+      );
+      const message = messages.findLast(
+        (m, index) =>
+          index > compacted &&
+          index < end &&
+          m.type === "assistant" &&
+          m.tokens !== undefined &&
+          (!resume || m.time.completed !== undefined),
+      );
+      if (message?.type !== "assistant" || !message.tokens) return;
+      const tokens = promptTokens(message.tokens);
+      const model = `${message.model.providerID}/${message.model.id}`;
+      const at = message.time.completed ?? message.time.streamed;
+      if (
+        tokens === undefined ||
+        at === undefined ||
+        !Number.isFinite(at) ||
+        at < 0 ||
+        at > Date.now()
+      )
+        return;
+      if (info.model && model !== `${info.model.providerID}/${info.model.id}`)
+        return;
+      await refreshModels(!models.has(model), readSignal);
+      const s = existing ?? (await discover(id, readSignal));
+      if (
+        !s ||
+        (s.model && s.model !== model) ||
+        (s.usage.current &&
+          (at <= s.usage.current.at ||
+            message.id === s.usage.current.requestId)) ||
+        readSignal.aborted
+      )
+        return;
+      // Sessions using defaults may have no explicit selection. The stored
+      // assistant still identifies the model that produced this measurement.
+      activeMonitor.touch({ sessionId: id, model }, models.get(model));
+      s.usage.current = {
+        tokens,
+        at,
+        model,
+        provenance: "provider-normalized",
+        confidence: "reported",
+        scope: "completed-request",
+        requestId: message.id,
+      };
+      if (!resume) usageReads.delete(id);
+      s.usage.peak = Math.max(s.usage.peak, tokens);
+      store.mark(id);
+    } catch {
+      // Keep any previous reading on lookup failure; never expose content/errors.
+    }
+  }
   let models = new Map<string, ModelLimits>(),
     modelAt = 0,
     modelRetryAt = 0,
@@ -577,10 +581,7 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
     return s;
   }
   // Coalesce hook snapshots per session. No asynchronous control request is awaited by a hook.
-  const pending = new Map<
-    string,
-    { identity: Identity; at: number; estimate?: number }
-  >();
+  const pending = new Map<string, { identity: Identity; at: number }>();
   const queuedHooks = new Set<string>();
   let draining = false;
   async function drainHooks() {
@@ -615,21 +616,16 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
               h.identity.model ? models.get(h.identity.model) : undefined,
             );
             s.active = true;
+            activeMonitor.evaluate(s);
             if (
-              (!s.usage.current ||
-                Date.now() - s.usage.current.at > config.safety.staleMs) &&
-              h.estimate !== undefined &&
-              s.model
+              !s.usage.current ||
+              h.at - s.usage.current.at > config.safety.staleMs
             )
-              activeMonitor.measure(s, {
-                tokens: h.estimate,
-                at: h.at,
-                model: s.model,
-                confidence: "approximate",
-                provenance: "serialized-estimate",
-                scope: "prepared-request",
-              });
-            else activeMonitor.evaluate(s);
+              await restoreUsage(
+                id,
+                AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+                true,
+              );
           } catch {
             sink.emit({
               time: Date.now(),
@@ -645,16 +641,11 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
   const hook = (event: SessionContext) => {
     if (stopped) return;
     const id = event.sessionID,
-      model = `${event.model.providerID}/${event.model.id}`,
-      current = activeMonitor.sessions.get(id)?.usage.current;
+      model = `${event.model.providerID}/${event.model.id}`;
     if (!pending.has(id) && pending.size >= config.safety.maxSessions) {
       sink.emit({ time: Date.now(), type: "hook-capacity-exceeded" });
       return;
     }
-    const fallback =
-      !current ||
-      current.model !== model ||
-      Date.now() - current.at > config.safety.staleMs;
     const attempt = preservation.get(id);
     const protectedSource = protectedChecks.get(id) ?? attempt?.source;
     if (protectedSource) {
@@ -689,13 +680,9 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
         });
       }
     }
-    const tokens = fallback
-      ? estimate([event.system, event.messages, event.tools])
-      : undefined;
     pending.set(id, {
       identity: { sessionId: id, agent: event.agent, model },
       at: Date.now(),
-      ...(tokens === undefined ? {} : { estimate: tokens }),
     });
   };
   const registrations: Registration[] = [];
@@ -929,7 +916,6 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
             scope: "completed-request",
           });
         else {
-          delete s.usage.current;
           sink.emit({
             time: Date.now(),
             type: "provider-usage-unavailable",
