@@ -27,6 +27,12 @@ Follow Prettier defaults: two-space indentation, double quotes, and semicolons. 
 
 Preserve strict typing, including unchecked-index and exact-optional-property checks. Avoid `any` and unchecked assertions. Domain modules must not import OpenCode packages.
 
+## Visual design and review
+
+For OpenCode Desktop panel work, use the [project UI skill](docs/skills/opencode-desktop-ui/SKILL.md). Start with the user’s task, compare layout options for substantial changes and inspect the rendered result before finishing. Use `bun run check:gui` for fast iteration and `bun run gui:screenshots` for visual review. Keep the full release checks separate.
+
+For substantial new interfaces, you may use an independent design reviewer in parallel when useful. Give them the user task, constraints and sample states. Ask for concrete findings and compare them with your own inspection. Keep small changes local.
+
 ## Testing Guidelines
 
 Use `bun:test` and name files `*.test.ts`. Describe observable behavior in test names. Inject clocks and ports for deterministic lifecycle tests. Cover threshold boundaries, model changes, concurrent children, duplicate requests, failures, and recovery when modifying those paths. No numerical coverage target is configured. Offline tests must not require network access or model downloads; report live-test skips separately from passes.

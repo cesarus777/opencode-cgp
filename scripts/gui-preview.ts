@@ -1,0 +1,254 @@
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { renderPanel, type State } from "../tests/guihost.ts";
+import { fixture } from "../tests/snapshotfixture.ts";
+import { record } from "../src/monitor-schema.ts";
+
+const batch = fixture().store.read({ schemaVersion: 1, sessionIds: ["root"] });
+const base = batch.upserts[0]!;
+const selection = {
+  server: "local",
+  directory: "/preview",
+  sessionId: "session_0123456789abcdefghijklmnopqrstuvwxyz",
+};
+const health = batch.health;
+const suspended = {
+  ...health,
+  enforcement: "suspended" as const,
+  reasons: ["event-stream-gap"],
+};
+function measured(tokens: number): NonNullable<State> {
+  return {
+    selection,
+    loading: false,
+    health,
+    generatedAt: batch.generatedAt,
+    row: {
+      ...base,
+      sessionId: selection.sessionId,
+      agent: "Workspace reviewer",
+      capacityTokens: 128000,
+      policy: {
+        ...base.policy,
+        triggerTokens: 100000,
+        crossed: tokens >= 100000,
+      },
+      measurement: { ...base.measurement!, tokens },
+      performance: {
+        sessionCreatedAt: 0,
+        observedSince: 0,
+        at: 1000,
+        status: "streaming",
+        partial: true,
+        estimatedOutputTokens: 68,
+        modelOutputTokens: 54,
+        modelDurationMs: 900,
+        completedRequests: 1,
+        tokenSource: "estimated",
+        liveTps: 43.5,
+        latestRequestTps: 38,
+        averageModelTps: 40,
+        averageSessionTps: 39,
+        ttftMs: 326,
+      },
+    },
+  };
+}
+const crossed = measured(101240);
+const stale = measured(96300);
+const { measurement: unused, ...unknownRow } = base;
+const cases: Record<string, State> = {
+  normal: measured(46200),
+  near: measured(93500),
+  crossed: {
+    ...crossed,
+    row: {
+      ...crossed.row!,
+      compaction: { ...base.compaction, phase: "accepted" },
+    },
+  },
+  stale: {
+    ...stale,
+    generatedAt: batch.generatedAt + health.staleMs + 1,
+    row: {
+      ...stale.row!,
+      measurement: { ...stale.row!.measurement!, confidence: "approximate" },
+    },
+  },
+  suspended: { ...crossed, health: suspended },
+  unknown: {
+    selection,
+    loading: false,
+    health,
+    generatedAt: batch.generatedAt,
+    row: {
+      ...unknownRow,
+      sessionId: selection.sessionId,
+      capacityTokens: 128000,
+      policy: { ...base.policy, triggerTokens: 100000, crossed: false },
+    },
+  },
+  loading: { selection, loading: true },
+  unavailable: {
+    selection,
+    loading: false,
+    health: suspended,
+    error: "Monitor unavailable. Check the server plugin and refresh.",
+  },
+  empty: undefined,
+};
+
+const escape = (value: unknown) => Bun.escapeHTML(String(value));
+const tags = [
+  "row",
+  "col",
+  "frame",
+  "text",
+  "button",
+  "pill",
+  "spacer",
+  "icon",
+  "divider",
+  "shimmer",
+];
+function html(node: unknown): string {
+  if (node === undefined || node === null || node === false) return "";
+  if (Array.isArray(node)) return node.map(html).join("");
+  if (
+    !record(node) ||
+    typeof node.kind !== "string" ||
+    !tags.includes(node.kind) ||
+    !Array.isArray(node.args)
+  )
+    throw new Error(
+      "Unsupported Desktop node: " +
+        (record(node) ? String(node.kind) : typeof node),
+    );
+  const { kind, args } = node;
+  const label = ["text", "icon", "shimmer"].includes(kind);
+  const props: unknown = args[label ? 1 : 0];
+  const p = record(props) ? props : {};
+  const css: string[] = [];
+  for (const [key, property] of Object.entries({
+    w: "width",
+    h: "height",
+    pad: "padding",
+    gap: "gap",
+    radius: "border-radius",
+    size: "font-size",
+    minW: "min-width",
+  })) {
+    const value = p[key];
+    if (typeof value === "number") css.push(property + ":" + value + "px");
+    else if (value === "full") css.push(property + ":100%");
+    else if (typeof value === "string" && /^[0-9.]+%$/.test(value))
+      css.push(property + ":" + value);
+  }
+  if (typeof p.grow === "number") css.push("flex-grow:" + p.grow);
+  if (record(p.pin)) {
+    css.push("position:absolute");
+    for (const edge of ["left", "right", "top", "bottom"])
+      if (typeof p.pin[edge] === "number")
+        css.push(edge + ":" + p.pin[edge] + "px");
+  }
+  if (p.align === "center") css.push("align-items:center");
+  if (p.justify === "between") css.push("justify-content:space-between");
+  if (p.wrap) css.push("flex-wrap:wrap");
+  if (p.truncate)
+    css.push("white-space:nowrap;overflow:hidden;text-overflow:ellipsis");
+  if (p.weight === "semibold") css.push("font-weight:600");
+  if (p.tabular) css.push("font-variant-numeric:tabular-nums");
+  if (p.mono) css.push("font-family:monospace");
+  if (p.shrink) css.push("flex-shrink:1");
+  if (p.border) css.push("border:1px solid var(--border-weak)");
+  if (p.fill) css.push("background:var(--" + p.fill + ")");
+  if (p.color) css.push("color:var(--" + p.color + ")");
+  if (p.tone)
+    css.push(
+      "color:var(--" +
+        (p.tone === "accent" ? "accent" : "status-" + p.tone) +
+        ")",
+    );
+  const body =
+    kind === "icon"
+      ? "⛨"
+      : label
+        ? escape(args[0])
+        : p.text
+          ? escape(p.text)
+          : html(args[1]);
+  return `<div class="${kind}" style="${escape(css.join(";"))}">${body}</div>`;
+}
+
+const widths = [280, 360, 480];
+const output = resolve(".artifacts/gui-preview");
+const styles = await Bun.file(join(import.meta.dir, "gui-preview.css")).text();
+const documentFor = (content: string) =>
+  `<!doctype html><meta charset="utf-8"><title>Context Guard · simulated Desktop</title><style>${styles}</style>${content}`;
+await mkdir(output, { recursive: true });
+const pages: string[] = [];
+for (const [name, state] of Object.entries(cases)) {
+  const panels = widths
+    .map(
+      (width) =>
+        `<article style="width:${width}px"><header>${name} · ${width} pt</header>${html(renderPanel(state, width, () => {}))}</article>`,
+    )
+    .join("");
+  pages.push(`<section>${panels}</section>`);
+}
+const gallery = pages.join("");
+await Bun.write(
+  join(output, "index.html"),
+  documentFor(
+    `<nav>Simulated Desktop · <a href="light.html">Light</a> · <a href="dark.html">Dark</a></nav>${gallery}`,
+  ),
+);
+const themes = ["light", "dark"];
+for (const theme of themes) {
+  await Bun.write(
+    join(output, theme + ".html"),
+    documentFor(`<main class="${theme}">${gallery}</main>`),
+  );
+}
+console.log("Simulated Desktop preview:", join(output, "index.html"));
+
+if (process.argv.includes("--screenshots")) {
+  const browser = process.env.GUI_BROWSER || Bun.which("firefox");
+  if (!browser) throw new Error("Set GUI_BROWSER to a Firefox executable");
+  const profile = await mkdtemp(join(tmpdir(), "cgp-preview-"));
+  try {
+    for (const theme of themes) {
+      const page = join(output, theme + ".html");
+
+      const file = join(output, theme + ".png");
+      await rm(file, { force: true });
+      const child = Bun.spawn(
+        [
+          browser,
+          "--headless",
+          "--no-remote",
+          "--profile",
+          profile,
+          "--window-size",
+          "1200",
+          "--screenshot",
+          file,
+          pathToFileURL(page).href,
+        ],
+        { stderr: "inherit", stdout: "inherit" },
+      );
+      const timer = setTimeout(() => child.kill("SIGKILL"), 30000);
+      try {
+        if ((await child.exited) !== 0 || !(await Bun.file(file).exists()))
+          throw new Error("Screenshot failed");
+      } finally {
+        clearTimeout(timer);
+      }
+      console.log(file);
+    }
+  } finally {
+    await rm(profile, { recursive: true, force: true });
+  }
+}

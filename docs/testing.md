@@ -198,6 +198,16 @@ Build first with `bun run build`, then run `bun run test:preservation-live /abso
 
 `bun run typecheck` checks the window entry separately against the 2.6.6 GUI declarations. The server and TUI still use the 2.0.29 SDK. `bun test tests/gui.test.ts` exercises the shared monitor schema, snapshot fixture, occupancy calculation, selection changes, delayed reads and retry behavior. `bun test tests/guiview.test.ts` checks the rendered UI tree at 280 and 480 points with mocked Desktop controls, including stale estimates and failed refreshes. `bun run test:package` checks that the installed package resolves the manifest and contains the bundled entry without GUI development dependencies.
 
+### Desktop visual review
+
+Run `bun run check:gui` for the isolated Desktop type check, GUI tests and static preview. For quick layout iterations, `bun run gui:preview` alone regenerates `.artifacts/gui-preview/index.html` with light and dark views. The columns simulate 280, 360 and 480 points. Compare normal, near-trigger, crossed with pending admission, stale, suspended, unknown usage, loading, failed refresh and empty states.
+
+Run `bun run gui:screenshots` to capture both galleries as `.artifacts/gui-preview/light.png` and `dark.png`. It requires Firefox on PATH or `GUI_BROWSER` set to its executable. The script uses an isolated temporary profile, synthetic data and local files. Copy any baseline images before rerunning. The HTML command leaves existing screenshots untouched.
+
+The preview calls the real `renderPanel` through the same simulated host as the UI tests. The CSS approximates native layout, colors, fonts and icons. It does not exercise clicks, host permissions, scrolling or the native renderer. When adding controls, extend `scripts/gui-preview.ts` and `scripts/gui-preview.css` alongside the view. Inspect the rendered output for clipping, misleading emphasis and status distinctions that rely entirely on color.
+
+### Native Desktop checks
+
 A disposable OpenCode 2.6.6 server returned valid monitor v2 results under `output` for root and child sessions on focus and refresh. This check substituted UI functions and an SDK bridge for Desktop. It exercised the built panel against unmeasured sessions. An earlier SDK probe timed out waiting for changed events. Desktop event delivery remains unverified.
 
 For a native check, install a local pack in a disposable Desktop workspace and enable the server plugin. Verify the following on Desktop 2.6.6.

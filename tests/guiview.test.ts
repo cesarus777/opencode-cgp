@@ -1,28 +1,6 @@
-import { expect, mock, test } from "bun:test";
-import type { Panel } from "../gui/panel.ts";
+import { expect, test } from "bun:test";
+import { renderPanel, type State } from "./guihost.ts";
 import { fixture } from "./snapshotfixture.ts";
-
-// Desktop supplies these constructors at runtime. Record their arguments so
-// the test can inspect the actual tree without loading a window or server.
-mock.module("@opencode/ui", () => ({
-  default: new Proxy(
-    {},
-    {
-      get:
-        (_, kind) =>
-        (...args: unknown[]) => ({ kind, args }),
-    },
-  ),
-}));
-
-// The host module declarations belong to the separate gui TypeScript project.
-const entry = "../gui/view.ts";
-type State = ReturnType<Panel["view"]>;
-const {
-  renderPanel,
-}: {
-  renderPanel(state: State, width: number, refresh: () => void): unknown;
-} = await import(entry);
 
 const selection = { server: "local", directory: "/one", sessionId: "root" };
 const batch = fixture().store.read({ schemaVersion: 1, sessionIds: ["root"] });

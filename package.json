@@ -33,6 +33,9 @@
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit && tsc -p gui",
+    "gui:preview": "bun scripts/gui-preview.ts",
+    "gui:screenshots": "bun scripts/gui-preview.ts --screenshots",
+    "check:gui": "tsc -p gui && bun test tests/gui*.test.ts && bun run gui:preview",
     "inspect": "bun src/cli.ts",
     "test:preservation-live": "bun scripts/preservation-live.ts",
     "test:compaction-live": "GUARD_LIFECYCLE=1 bun scripts/preservation-live.ts",
