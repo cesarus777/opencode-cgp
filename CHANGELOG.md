@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.2 — 2026-12-21
+
+- Automatically refresh the experimental Desktop panel and show nested subagent activity.
+- Preserve the Desktop panel’s experimental status; native host compatibility is documented in the testing guide.
+
 ## 0.7.1 — 2026-12-21
 
 - Redesign the experimental Desktop panel with responsive session and enforcement cards, compact performance tiles, and separate verification warnings.
