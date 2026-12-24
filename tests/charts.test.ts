@@ -40,6 +40,7 @@ function observation(
       status: "streaming",
       partial: false,
       liveTps: 10,
+      averageDecodeTps: 30,
       averageModelTps: 20,
       averageSessionTps: 5,
       sessionOutputTokens: 100,

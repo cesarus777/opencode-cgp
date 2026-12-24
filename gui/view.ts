@@ -44,7 +44,11 @@ function heading(ui: UI, text: string) {
 
 type PanelState = NonNullable<ReturnType<Panel["view"]>>;
 
-function history(ui: UI, state: PanelState, toggle: (key: Metric) => void) {
+function history(
+  ui: UI,
+  state: PanelState,
+  toggle: (key: Metric | "performance") => void,
+) {
   const key = state.chart;
   if (!key) return null;
   const values = (state.samples ?? []).flatMap((sample) => sample[key] ?? []);
@@ -96,7 +100,7 @@ function sessionCard(
   health: MonitorHealth,
   narrow: boolean,
   state: PanelState,
-  toggle: (key: Metric) => void,
+  toggle: (key: Metric | "performance") => void,
 ) {
   const d = details(row, now, health.staleMs);
   const percent = d.utilizationPercent;
@@ -196,49 +200,94 @@ function sessionCard(
       caption(ui, warning.replaceAll("-", " "), "status-danger"),
     ),
     d.performanceStatus && ui.divider(),
-    d.performanceStatus && heading(ui, "Performance"),
+    d.performanceStatus &&
+      ui.row(
+        {
+          w: "full",
+          key: "performance",
+          justify: "between",
+          align: "center",
+          hover: "surface-hover",
+          onPress: () => toggle("performance"),
+        },
+        [
+          heading(ui, "Performance"),
+          caption(ui, state.expanded ? "Less ▴" : "Details ▾", "accent"),
+        ],
+      ),
     d.performanceStatus && caption(ui, d.performanceStatus),
     d.performance.length > 0 &&
       ui.row(
         { w: "full", gap: 6, wrap: true },
-        d.performance.map((stat) =>
-          ui.frame(
-            {
-              fill: "surface-2",
-              key: stat.key,
-              onPress: () => toggle(stat.key),
-              hover: "surface-hover",
-              border: state.chart === stat.key ? "accent" : "border-weak",
-              radius: 6,
-              pad: 8,
-              gap: 3,
-              grow: 1,
-              minW: 104,
-            },
-            [
-              ui.row({ w: "full", justify: "between", align: "center" }, [
-                ui.text(stat.label, {
-                  size: 11,
-                  color: "text-weak",
+        d.performance
+          .slice(0, state.expanded ? undefined : 3)
+          .map((stat, index) =>
+            ui.frame(
+              {
+                fill: "surface-2",
+                key: stat.key,
+                onPress: () => toggle(stat.key),
+                hover: "surface-hover",
+                border: state.chart === stat.key ? "accent" : "border-weak",
+                radius: 6,
+                pad: 8,
+                gap: 3,
+                grow: 1,
+                minW: index < 3 ? 68 : 104,
+              },
+              [
+                ui.row({ w: "full", justify: "between", align: "center" }, [
+                  ui.text(stat.label, {
+                    size: 11,
+                    color: "text-weak",
+                    wrap: true,
+                    shrink: true,
+                  }),
+                  ui.text(state.chart === stat.key ? "▴" : "▾", {
+                    size: 11,
+                    color: "accent",
+                  }),
+                ]),
+                ui.text(stat.value, {
+                  color:
+                    stat.key === "liveTps" &&
+                    row.performance?.pausedTps !== undefined
+                      ? "text-weak"
+                      : "text-strong",
+                  size: 12,
+                  tabular: true,
+                  weight: "semibold",
                   wrap: true,
-                  shrink: true,
                 }),
-                ui.text(state.chart === stat.key ? "▴" : "▾", {
-                  size: 11,
-                  color: "accent",
-                }),
-              ]),
-              ui.text(stat.value, {
-                size: 12,
-                tabular: true,
-                weight: "semibold",
-                wrap: true,
-              }),
-            ],
+              ],
+            ),
           ),
-        ),
       ),
     state.chart && state.chart !== "context" && history(ui, state, toggle),
+    state.expanded &&
+      row.performance &&
+      ui.col({ w: "full", gap: 4 }, [
+        caption(
+          ui,
+          "AVG · tokens/s excluding first-token waits and tool execution",
+        ),
+        caption(
+          ui,
+          `Decode · ${row.performance.decodeRequests ?? "—"}/${row.performance.completedRequests} requests · ${row.performance.decodeOutputTokens ?? "—"} tokens in ${row.performance.decodeDurationMs ?? "—"} ms`,
+        ),
+        caption(
+          ui,
+          `Model · ${row.performance.modelOutputTokens} tokens in ${row.performance.modelDurationMs} ms including TTFT`,
+        ),
+        caption(
+          ui,
+          `Session · ${row.performance.sessionOutputTokens ?? "—"} tokens · average includes idle and tools`,
+        ),
+        caption(
+          ui,
+          `Request · ${row.performance.requestOutputTokens ?? "~" + row.performance.estimatedOutputTokens.toFixed(1)} tokens · ${row.performance.charsPerToken?.toFixed(2) ?? "—"} chars/token`,
+        ),
+      ]),
   ]);
 }
 
@@ -404,7 +453,7 @@ export function renderPanel(
   width: number,
   refresh: () => Promise<void> | undefined,
   open: (id: string) => void,
-  toggle: (key: Metric) => void,
+  toggle: (key: Metric | "performance") => void,
 ) {
   const narrow = width < 340;
   const health = state?.health;

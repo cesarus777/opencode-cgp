@@ -944,6 +944,18 @@ test("streaming metrics reconcile per child, avoid delta metadata reads and keep
     f.events.push(delta);
     f.events.push({
       ...delta,
+      id: "arg",
+      created: started + 400,
+      type: "session.tool.input.delta",
+      data: {
+        sessionID: "child",
+        assistantMessageID: "child",
+        id: "tool",
+        delta: "SECRET ARG",
+      },
+    });
+    f.events.push({
+      ...delta,
       id: "foreign",
       location: { directory: "/foreign" },
     });
@@ -958,7 +970,8 @@ test("streaming metrics reconcile per child, avoid delta metadata reads and keep
     )?.performance;
     expect(child).toMatchObject({
       ttftMs: 200,
-      estimatedOutputTokens: "SECRET THOUGHT".length / 4,
+      estimatedOutputTokens:
+        ("SECRET THOUGHT".length + "SECRET ARG".length) / 4,
       status: "streaming",
     });
     expect(
@@ -970,6 +983,18 @@ test("streaming metrics reconcile per child, avoid delta metadata reads and keep
     expect(isResult(old)).toBe(true);
     if (!isResult(old)) throw new Error("Invalid v1");
     expect(old.upserts[0]).not.toHaveProperty("performance");
+    f.events.push({
+      ...f.base("child"),
+      created: started + 700,
+      type: "session.tool.called",
+      data: {
+        sessionID: "child",
+        assistantMessageID: "child",
+        id: "tool",
+        input: {},
+        executed: false,
+      },
+    });
     f.events.push({
       ...f.base("child"),
       created: started + 1000,
@@ -994,6 +1019,8 @@ test("streaming metrics reconcile per child, avoid delta metadata reads and keep
     const ended = await f.readPerformance(["child"]);
     if (!isPerformanceResult(ended)) throw new Error("Invalid ended v2");
     expect(ended.upserts[0]?.performance).toMatchObject({
+      averageDecodeTps: 200,
+      decodeDurationMs: 500,
       averageModelTps: 100,
       latestRequestTps: 100,
       modelDurationMs: 1000,
@@ -1722,25 +1749,27 @@ test("blocked storage and metadata leave sibling deltas live and flush the lates
     start("slow");
     await until(() => blocked);
     sequence = start("live");
-    f.events.push({
-      id: "text",
-      created: Date.now(),
-      location: { directory: "/test" },
-      type: "session.text.delta",
-      data: {
-        sessionID: "live",
-        assistantMessageID: "live",
-        ordinal: 0,
-        delta: "x".repeat(80),
-      },
-    });
+    const end = Date.now();
+    for (const offset of [50, 0])
+      f.events.push({
+        id: `text-${offset}`,
+        created: end - offset,
+        location: { directory: "/test" },
+        type: "session.text.delta",
+        data: {
+          sessionID: "live",
+          assistantMessageID: "live",
+          ordinal: 0,
+          delta: "x".repeat(40),
+        },
+      });
     await until(() =>
       f.performanceSnapshots.some((batch) =>
         batch.upserts.some(
           (row) =>
             row.sessionId === "live" &&
             row.performance?.estimatedOutputTokens === 20 &&
-            (row.performance.liveTps ?? 0) > 0,
+            row.performance.liveTps === 100,
         ),
       ),
     );

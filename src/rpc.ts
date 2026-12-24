@@ -46,6 +46,8 @@ const chartPointSchema = object(
     breakBefore: { type: "boolean" },
     partial: { type: "boolean" },
     liveTps: nonnegative,
+    averageDecodeTps: nonnegative,
+
     averageModelTps: nonnegative,
     averageSessionTps: nonnegative,
     sessionOutputTokens: count,

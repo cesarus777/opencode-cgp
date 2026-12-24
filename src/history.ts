@@ -332,6 +332,13 @@ export function scalarPerformance(p: PerformanceSnapshot): PerformanceSnapshot {
       [
         "sessionOutputTokens",
         "liveTps",
+        "averageDecodeTps",
+        "latestDecodeTps",
+        "decodeDurationMs",
+        "decodeOutputTokens",
+        "decodeRequests",
+        "charsPerToken",
+        "pausedTps",
         "averageModelTps",
         "averageSessionTps",
         "ttftMs",

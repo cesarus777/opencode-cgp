@@ -138,10 +138,10 @@ export function detailLines(
       ? [reasonExplanation(s.compaction.blockedReason)]
       : []),
     `Recorded policy decision: ${reasonExplanation(s.policy.reason)}`,
-    ...performanceLines(row, width),
+    ...performanceLines(row, width, true),
     ...(s.performance
       ? [
-          "TPS: tokens per second. TTFT: time to first output (text or reasoning); approximate.",
+          "TPS: tokens per second. TTFT: time to first output (text, reasoning or tool arguments); approximate.",
           "Live TPS is estimated; completed rates use provider output including reasoning and matched timing.",
           "Model average uses matched request durations; session average includes idle and tool time.",
           ...(s.performance.partial
@@ -203,23 +203,32 @@ export function wrap(value: string, width: number): string[] {
   return result;
 }
 
-export function performanceLines(row: GuardRow, width: number): string[] {
+export function performanceLines(
+  row: GuardRow,
+  width: number,
+  detailed = false,
+): string[] {
   const p = row.snapshot?.performance;
   if (!p) return [];
   const value = (n: number | undefined) =>
     n === undefined ? "?" : n.toFixed(1);
+  const tps =
+    p.pausedTps !== undefined
+      ? `~${value(p.pausedTps)} paused`
+      : p.status === "waiting"
+        ? "waiting"
+        : p.liveTps === undefined
+          ? "?"
+          : (p.status === "streaming" ? "~" : "") + value(p.liveTps);
   return [
-    ...wrap(
-      `Live TPS ${p.status === "waiting" ? "waiting" : `${p.status === "streaming" ? "~" : ""}${value(p.liveTps)}`} · ${p.status}${p.partial ? " · partial" : ""}`,
-      width,
-    ),
-    ...wrap(
-      `Avg model ${value(p.averageModelTps)} · Avg session ${value(p.averageSessionTps)}`,
-      width,
-    ),
-    ...wrap(
-      `TTFT ${p.ttftMs === undefined ? "?" : `~${(p.ttftMs / 1000).toFixed(2)}s`}${p.latestRequestTps === undefined ? "" : ` · Last ${value(p.latestRequestTps)} t/s`}`,
-      width,
-    ),
-  ];
+    `TPS ${tps} · AVG ${value(p.averageDecodeTps)} · TTFT ${p.ttftMs === undefined ? "?" : `~${(p.ttftMs / 1000).toFixed(2)}s`}${p.partial ? " · partial" : ""}`,
+    ...(detailed
+      ? [
+          `Decode · last ${value(p.latestDecodeTps)} t/s · ${p.decodeRequests ?? "?"}/${p.completedRequests} requests · ${p.decodeOutputTokens ?? "?"} tokens in ${p.decodeDurationMs ?? "?"} ms`,
+          `Avg model ${value(p.averageModelTps)} · Avg session ${value(p.averageSessionTps)} · Last request ${value(p.latestRequestTps)} t/s`,
+          `Output · request ${p.requestOutputTokens ?? "~" + value(p.estimatedOutputTokens)} · model ${p.modelOutputTokens} in ${p.modelDurationMs} ms · session ${p.sessionOutputTokens ?? "?"} tokens`,
+          `${p.pausedTps !== undefined ? "paused" : p.status} · ${value(p.charsPerToken)} chars/token · AVG excludes first-token waits and tool execution`,
+        ]
+      : []),
+  ].flatMap((line) => wrap(line, width));
 }

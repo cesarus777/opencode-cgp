@@ -32,7 +32,7 @@ import {
   panelSummary,
 } from "./panelformat.ts";
 import { chartMetrics } from "./chartformat.ts";
-import { cells, clip, wrap } from "./format.ts";
+import { cells, clip, wrap, performanceLines } from "./format.ts";
 import { connectionLabel, monitorStatusLines } from "./statusformat.ts";
 import { footerActions, inventoryMessages } from "./panelcontrols.ts";
 
@@ -649,6 +649,7 @@ export function GuardPanel(props: {
         >
           <Show when={!help() && wide() && view() !== "charts"}>
             <WorkspaceSummary
+              openPerformance={() => changeView("charts")}
               row={selectedRow()}
               width={contentWidth()}
               age={props.state.age(selected() ?? "")}
@@ -700,14 +701,29 @@ export function GuardPanel(props: {
           </Show>
           <Show when={!help() && view() === "charts" && selected()}>
             {(id) => (
-              <HistoryCharts
-                sessionId={id()}
-                windowMs={windows[windowIndex()] ?? 3600000}
-                metricIndex={metricIndex()}
-                width={contentWidth()}
-                view={chartView()}
-                context={props.context}
-              />
+              <box flexDirection="column">
+                <Show when={selectedRow()}>
+                  {(row) => (
+                    <For
+                      each={performanceLines(
+                        displayRow(row()),
+                        contentWidth(),
+                        true,
+                      )}
+                    >
+                      {(line) => <text fg={color.text}>{line}</text>}
+                    </For>
+                  )}
+                </Show>
+                <HistoryCharts
+                  sessionId={id()}
+                  windowMs={windows[windowIndex()] ?? 3600000}
+                  metricIndex={metricIndex()}
+                  width={contentWidth()}
+                  view={chartView()}
+                  context={props.context}
+                />
+              </box>
             )}
           </Show>
         </scrollbox>

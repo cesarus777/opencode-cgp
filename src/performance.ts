@@ -7,6 +7,13 @@ export interface PerformanceSnapshot {
   readonly at: number;
   readonly status: "waiting" | "streaming" | "idle" | "unavailable";
   readonly partial: boolean;
+  readonly averageDecodeTps?: number;
+  readonly latestDecodeTps?: number;
+  readonly decodeDurationMs?: number;
+  readonly decodeOutputTokens?: number;
+  readonly decodeRequests?: number;
+  readonly charsPerToken?: number;
+  readonly pausedTps?: number;
   readonly liveTps?: number;
   readonly averageModelTps?: number;
   readonly averageSessionTps?: number;
@@ -33,10 +40,18 @@ interface Request {
   first?: number;
   ended?: number;
   chars: number;
+  divisor: number;
+  segmentStart?: number;
+  decodeMs: number;
+  paused?: number;
+  lastRate?: number;
+  toolInput: boolean;
+  incomplete: boolean;
   settled: boolean;
   output?: number;
   events: Set<string>;
   latestDelta: number;
+  toolCalledAt?: number;
   buckets: Map<number, number>;
 }
 interface Row {
@@ -48,6 +63,9 @@ interface Row {
   duration: number;
   completed: number;
   sequence: number;
+  decoded: number;
+  decodeMs: number;
+  decodeRequests: number;
   request?: Request;
   latest?: PerformanceSnapshot;
 }
@@ -59,6 +77,9 @@ export interface PerformanceCheckpoint {
   duration: number;
   completed: number;
   sequence: number;
+  decoded?: number;
+  decodeMs?: number;
+  decodeRequests?: number;
 }
 const valid = (n: number) => Number.isFinite(n) && n >= 0;
 const rate = (tokens: number, ms: number) =>
@@ -78,6 +99,7 @@ export function outputTokens(
 
 /** Scalar-only collection. No harness types or generated content are retained. */
 export class PerformanceTracker {
+  private calibration = new Map<string, number>();
   private rows = new Map<string, Row>();
   constructor(
     private readonly maxSessions: number,
@@ -96,6 +118,9 @@ export class PerformanceTracker {
         duration: 0,
         completed: 0,
         sequence: -1,
+        decoded: 0,
+        decodeMs: 0,
+        decodeRequests: 0,
       };
       this.rows.set(id, row);
     }
@@ -127,6 +152,10 @@ export class PerformanceTracker {
       model,
       started,
       chars: 0,
+      divisor: this.calibration.get(model) ?? 4,
+      decodeMs: 0,
+      toolInput: false,
+      incomplete: false,
       settled: false,
       events: new Set(),
       latestDelta: started,
@@ -139,6 +168,7 @@ export class PerformanceTracker {
     eventId: string,
     at: number,
     characters: number,
+    toolInput = false,
   ) {
     const row = this.rows.get(id),
       r = row?.request;
@@ -164,10 +194,46 @@ export class PerformanceTracker {
     // SDK event times are milliseconds. Keep both endpoints of the window,
     // even when older chunks arrive after newer ones.
     const bucket = Math.floor(at);
+    if (r.toolCalledAt !== undefined && bucket <= r.toolCalledAt) {
+      r.incomplete = true;
+      return;
+    }
+    if (toolInput) r.toolInput = true;
+    if (r.paused !== undefined) delete r.lastRate;
+    delete r.paused;
+    r.segmentStart = Math.min(r.segmentStart ?? at, at);
     r.latestDelta = Math.max(r.latestDelta, bucket);
     if (bucket < r.latestDelta - this.windowMs) return;
     r.buckets.set(bucket, (r.buckets.get(bucket) ?? 0) + characters);
     if (r.buckets.size > this.windowMs + 1) this.prune(r, r.latestDelta);
+  }
+  toolCalled(id: string, requestId: string, at: number) {
+    const r = this.rows.get(id)?.request;
+    if (
+      !r ||
+      r.id !== requestId ||
+      r.settled ||
+      r.ended !== undefined ||
+      !valid(at) ||
+      at < r.started
+    )
+      return;
+    if (r.toolCalledAt !== undefined && at <= r.toolCalledAt) return;
+    if (!r.toolInput || at < r.latestDelta) r.incomplete = true;
+    r.toolInput = false;
+    r.toolCalledAt = at;
+    this.finishSegment(r, at);
+  }
+  private finishSegment(r: Request, at: number) {
+    if (r.segmentStart === undefined) return;
+    this.prune(r, r.latestDelta);
+    const last = this.generationRate(r) || r.lastRate;
+    if (last !== undefined && last > 0) r.paused = last;
+    if (at > r.segmentStart && at >= r.latestDelta)
+      r.decodeMs += at - r.segmentStart;
+    else r.incomplete = true;
+    delete r.segmentStart;
+    r.buckets.clear();
   }
   streamed(id: string, requestId: string, at: number) {
     const row = this.rows.get(id),
@@ -182,9 +248,15 @@ export class PerformanceTracker {
       row.partial = true;
       return;
     }
+    this.finishSegment(r, at);
     r.ended = at;
   }
-  settle(id: string, requestId: string, tokens: number | undefined) {
+  settle(
+    id: string,
+    requestId: string,
+    tokens: number | undefined,
+    failed = false,
+  ) {
     const row = this.rows.get(id),
       r = row?.request;
     if (!row) return false;
@@ -194,6 +266,32 @@ export class PerformanceTracker {
     }
     if (r.settled) return false;
     r.settled = true;
+    delete r.paused;
+    const matched =
+      !failed &&
+      !r.incomplete &&
+      r.ended !== undefined &&
+      r.decodeMs > 0 &&
+      tokens !== undefined &&
+      valid(tokens) &&
+      tokens > 0;
+    if (matched) {
+      row.decoded += tokens;
+      row.decodeMs += r.decodeMs;
+      row.decodeRequests++;
+      // Learn only from substantial, matched outputs. Freeze the scale per request.
+      const ratio = r.chars / tokens;
+      if (tokens >= 32 && ratio >= 0.5 && ratio <= 12) {
+        const previous = this.calibration.get(r.model);
+        this.calibration.delete(r.model);
+        if (this.calibration.size >= this.maxSessions)
+          this.calibration.delete(this.calibration.keys().next().value ?? "");
+        this.calibration.set(
+          r.model,
+          previous === undefined ? ratio : previous * 0.8 + ratio * 0.2,
+        );
+      }
+    }
     if (tokens !== undefined && valid(tokens)) r.output = tokens;
     if (tokens !== undefined && valid(tokens) && r.ended !== undefined) {
       row.output += tokens;
@@ -202,9 +300,14 @@ export class PerformanceTracker {
     } else row.partial = true;
     const snapshot = this.snapshot(id);
     if (snapshot) {
-      const { latestRequestTps: _previousRate, ...current } = snapshot;
+      const {
+        latestRequestTps: _previousRate,
+        latestDecodeTps: _previousDecode,
+        ...current
+      } = snapshot;
       row.latest = {
         ...current,
+        ...(matched ? { latestDecodeTps: (tokens * 1000) / r.decodeMs } : {}),
         tokenSource: tokens === undefined ? "unavailable" : "reported",
         ...(tokens !== undefined && r.ended !== undefined
           ? { latestRequestTps: (tokens * 1000) / (r.ended - r.started) }
@@ -226,6 +329,21 @@ export class PerformanceTracker {
     for (const time of r.buckets.keys())
       if (time < at - this.windowMs) r.buckets.delete(time);
   }
+  private generationRate(r: Request) {
+    if (!r.buckets.size) return r.first === undefined ? undefined : 0;
+    // The first batch anchors the clock. Its own generation time is unknown.
+    let first = Infinity,
+      characters = 0;
+    for (const [time, count] of r.buckets) {
+      first = Math.min(first, time);
+      characters += count;
+    }
+    if (r.latestDelta <= first) return;
+    return rate(
+      (characters - (r.buckets.get(first) ?? 0)) / r.divisor,
+      Math.max(100, r.latestDelta - first),
+    );
+  }
   snapshot(id: string): PerformanceSnapshot | undefined {
     const row = this.rows.get(id);
     if (!row) return;
@@ -233,12 +351,8 @@ export class PerformanceTracker {
       r = row.request;
     const active = r && !r.settled && r.ended === undefined;
     if (r) this.prune(r, at);
-    const live = active
-      ? rate(
-          [...r.buckets.values()].reduce((a, b) => a + b, 0) / 4,
-          Math.min(this.windowMs, at - r.started),
-        )
-      : 0;
+    const live = active ? this.generationRate(r) : 0;
+    if (active && live !== undefined && live > 0) r.lastRate = live;
     const averageModelTps = rate(row.output, row.duration);
     const averageSessionTps =
       row.cumulative === undefined
@@ -258,7 +372,7 @@ export class PerformanceTracker {
         : !r && row.partial
           ? "unavailable"
           : "idle",
-      partial: row.partial,
+      partial: row.partial || row.decodeRequests < row.completed,
       ...(live === undefined || (!r && row.partial) ? {} : { liveTps: live }),
       ...(averageModelTps === undefined ? {} : { averageModelTps }),
       ...(averageSessionTps === undefined ? {} : { averageSessionTps }),
@@ -286,7 +400,18 @@ export class PerformanceTracker {
       ...(row.latest?.latestRequestTps === undefined
         ? {}
         : { latestRequestTps: row.latest.latestRequestTps }),
-      estimatedOutputTokens: r ? r.chars / 4 : 0,
+      decodeOutputTokens: row.decoded,
+      decodeDurationMs: row.decodeMs,
+      decodeRequests: row.decodeRequests,
+      ...(row.decodeMs > 0
+        ? { averageDecodeTps: (row.decoded * 1000) / row.decodeMs }
+        : {}),
+      ...(row.latest?.latestDecodeTps === undefined
+        ? {}
+        : { latestDecodeTps: row.latest.latestDecodeTps }),
+      ...(r?.paused === undefined ? {} : { pausedTps: r.paused }),
+      ...(r ? { charsPerToken: r.divisor } : {}),
+      estimatedOutputTokens: r ? r.chars / r.divisor : 0,
       modelOutputTokens: row.output,
       modelDurationMs: row.duration,
       completedRequests: row.completed,
@@ -305,6 +430,9 @@ export class PerformanceTracker {
       duration: r.duration,
       completed: r.completed,
       sequence: r.sequence,
+      decoded: r.decoded,
+      decodeMs: r.decodeMs,
+      decodeRequests: r.decodeRequests,
     }));
   }
   restore(value: unknown) {
@@ -335,7 +463,21 @@ export class PerformanceTracker {
         typeof completed !== "number"
       )
         continue;
+      const { decoded, decodeMs, decodeRequests } = r;
+      const totals =
+        typeof decoded === "number" &&
+        typeof decodeMs === "number" &&
+        typeof decodeRequests === "number" &&
+        [decoded, decodeMs, decodeRequests].every(
+          (n) => Number.isSafeInteger(n) && n > 0,
+        ) &&
+        decodeRequests <= completed &&
+        decoded <= output &&
+        decodeMs <= duration
+          ? { decoded, decodeMs, decodeRequests }
+          : { decoded: 0, decodeMs: 0, decodeRequests: 0 };
       this.rows.set(r.sessionId, {
+        ...totals,
         observedSince,
         created,
         output,

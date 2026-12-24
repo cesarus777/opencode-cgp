@@ -460,3 +460,27 @@ test("Desktop toggles one chart, updates it in place and isolates session histor
   h.close();
   expect(h.timers.size).toBe(0);
 });
+test("Performance expands in place, keeps live readings and resets on session change", async () => {
+  const h = harness();
+  await h.focus();
+  expect(h.text()).toContain("AVG");
+  expect(h.text()).not.toContain("Model average");
+  findPress(h.render(), "performance")();
+  expect(h.text()).toContain("Model average");
+  expect(h.text()).toContain("Session average");
+  h.options.liveTps = 24;
+  await h.tick(3);
+  expect(h.text()).toContain("~24.0");
+  expect(h.text()).toContain("Last decode");
+  findPress(h.render(), "averageModelTps")();
+  findPress(h.render(), "performance")();
+  expect(h.text()).not.toContain("Model average");
+  findPress(h.render(), "performance")();
+  h.sessions.push(member("child", "root"));
+  h.route.sessionId = "child";
+  h.routeChanged.fire(h.route);
+  await h.focus();
+  expect(h.text()).not.toContain("Last decode");
+  h.close();
+  expect(h.timers.size).toBe(0);
+});

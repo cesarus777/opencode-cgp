@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0 — 2026-12-24
+
+- Show TPS, duration-weighted decode AVG and TTFT in the overview. Open Performance for model and session averages, last-request rates, timing coverage and charts.
+- Count streamed tool arguments alongside text and reasoning. Exclude first-output waits and tool execution from decode timing, and mark the last speed during pauses.
+- Calibrate live estimates per provider and model. Retain decode totals across restarts and include AVG in history and exports.
+- Upgrade strict monitor and history clients alongside the server to accept the new optional fields. Earlier records remain readable without decode measurements.
+
 ## 0.7.3 — 2026-12-21
 
 - Keep confirmed context usage across session pauses and evaluate fresh restored usage on the first context hook. Snapshot reads remain observational.

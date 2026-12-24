@@ -302,20 +302,22 @@ function summary(view: DashboardView, width: number): TerminalLine[] {
       [
         span(
           fresh
-            ? p?.status === "waiting"
-              ? "waiting"
-              : `~${rate(p?.liveTps)}`
+            ? p?.pausedTps !== undefined
+              ? "~" + rate(p.pausedTps) + " paused"
+              : p?.status === "waiting"
+                ? "waiting"
+                : `~${rate(p?.liveTps)}`
             : "?",
-          "accent",
+          fresh && p?.pausedTps !== undefined ? "muted" : "accent",
         ),
-        span(" live TPS"),
+        span(" TPS"),
       ],
+      line(`${fresh ? rate(p?.averageDecodeTps) : "?"} AVG`),
       line(
         `${fresh && p?.ttftMs !== undefined ? "~" + (p.ttftMs / 1000).toFixed(2) + "s" : "?"} TTFT`,
       ),
       [],
-      line(`${fresh ? rate(p?.averageModelTps) : "?"} avg model TPS`),
-      line(`${fresh ? rate(p?.averageSessionTps) : "?"} avg session TPS`),
+      [],
       line(
         `performance ${fresh ? (p?.status ?? "unknown") : row.performanceFreshness}`,
         fresh ? "text" : "warning",

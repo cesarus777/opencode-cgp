@@ -190,6 +190,7 @@ test("performance labels preserve estimates, independent averages and partial ti
         status: "streaming",
         partial: true,
         liveTps: 12.3,
+        averageDecodeTps: 51,
         averageModelTps: 45,
         averageSessionTps: 2,
         ttftMs: 200,
@@ -213,10 +214,15 @@ test("performance labels preserve estimates, independent averages and partial ti
       const text = lines.join(" ");
       expect(text).toContain("~12.3");
       expect(text).toContain("partial");
-      expect(text).toContain("Avg model 45.0");
+      expect(text).toContain("AVG 51.0");
       expect(text).toContain("TTFT ~0.20s");
-      expect(text).toContain("Avg session 2.0");
-      expect(text).toContain("Live TPS");
+      expect(text).toContain("TPS");
+    }
+    const detail = detailLines(row, width, true).join(" ");
+    expect(detail).toContain("Avg model 45.0");
+    expect(detail).toContain("Avg session 2.0");
+    for (const lines of [mainLines(row, width, 0), agentLines(row, width)]) {
+      expect(lines.join(" ")).not.toContain("Avg model");
     }
   }
 });

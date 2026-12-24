@@ -79,7 +79,7 @@ The initial 0.1.0 checks preceded publication; later staging/public-registry evi
 
 ## Performance metrics
 
-Live TPS uses approximate character counts from public text/reasoning deltas; exact per-token streaming counts are unavailable in the pinned SDK. Completed request rates use normalized output + reasoning and `session.step.streamed` timing. TTFT includes native delta batching and transport publication delay. Tool-only output does not establish text/reasoning TTFT. Historical model durations before observation, across restart, or across a stream gap cannot be reconstructed from cumulative tokens; rates retain an explicit partial label.
+Live TPS uses calibrated character counts from public text, reasoning and tool input deltas. Exact per-token streaming counts are unavailable in the pinned SDK. Completed request rates use normalized output + reasoning and `session.step.streamed` timing. TTFT includes native delta batching and transport publication delay. The first tool argument delta can establish TTFT. The monitor v2 and history v1 schemas accept optional decode measurements. Upgrade strict clients with the server because older validators can reject additional fields. Older records lack decode timing and remain readable. Historical model durations before observation, across restart, or across a stream gap cannot be reconstructed from cumulative tokens; rates retain an explicit partial label.
 
 Both `context-guard.monitor.v1` and `.v2` are served; v1 excludes performance fields; both versions accept optional scalar compaction verification. Performance integration is covered by offline SDK/mocked-adapter tests. Real-provider timing validation requires the opt-in `test:metrics-live` command and is not certified by offline tests.
 

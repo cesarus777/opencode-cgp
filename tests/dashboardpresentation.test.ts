@@ -78,7 +78,7 @@ test("workspace preserves stale occupancy, hides invalid values and uses the act
       };
       const content = workspaceContent(view, 84, []).map(plainLine).join("\n");
       expect(content).toContain("trigger 600");
-      expect(content).toContain("? live TPS");
+      expect(content).toContain("? TPS");
       expect(content).not.toContain("~12.0");
       if (freshness === "stale") {
         expect(content).toContain("Last measured 70%");

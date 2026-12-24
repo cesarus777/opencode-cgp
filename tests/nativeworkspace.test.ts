@@ -85,6 +85,7 @@ test("native performance freshness is independent of context and honors age boun
     observedSince: 0,
     status: "streaming" as const,
     liveTps: 42.8,
+    averageDecodeTps: 56,
     ttftMs: 820,
     averageModelTps: 38.6,
     averageSessionTps: 12.4,
@@ -109,11 +110,13 @@ test("native performance freshness is independent of context and honors age boun
   ] as const) {
     const values = workspacePerformance(projected, now, 1000, live);
     expect(values.live).toBe("?");
+    expect(values.avg).toBe("?");
     expect(values.model).toBe("?");
     expect(values.session).toBe("?");
     expect(values.ttft).toBe("?");
     expect(values.partial).toBe(true);
     const display = performanceDisplayRow(projected, now, 1000, live);
+    expect(display.snapshot?.performance?.averageDecodeTps).toBeUndefined();
     expect(display.snapshot?.performance?.liveTps).toBeUndefined();
     expect(display.snapshot?.measurement).toBe(projected.snapshot.measurement);
     expect(projected.snapshot.performance.liveTps).toBe(42.8);

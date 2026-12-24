@@ -154,9 +154,18 @@ function chartClient(report: ChartReport) {
       title: "Live TPS",
       unit: "tokens / second",
       description:
-        "Estimated text + reasoning throughput in the rolling collection window.",
+        "Estimated text, reasoning and tool argument throughput in the rolling collection window.",
       requests: false,
       estimated: true,
+    },
+    {
+      key: "averageDecodeTps",
+      title: "Average decode speed",
+      unit: "tokens / second",
+      description:
+        "Matched output divided by generation time, excluding first-token waits and tool execution.",
+      requests: false,
+      estimated: false,
     },
     {
       key: "averageModelTps",
@@ -384,11 +393,13 @@ function chartClient(report: ChartReport) {
           const value =
             key === "liveTps"
               ? p.liveTps
-              : key === "averageModelTps"
-                ? p.averageModelTps
-                : key === "averageSessionTps"
-                  ? p.averageSessionTps
-                  : p.sessionOutputTokens;
+              : key === "averageDecodeTps"
+                ? p.averageDecodeTps
+                : key === "averageModelTps"
+                  ? p.averageModelTps
+                  : key === "averageSessionTps"
+                    ? p.averageSessionTps
+                    : p.sessionOutputTokens;
           const point = {
             ...p,
             breakBefore: p.breakBefore || skipped,

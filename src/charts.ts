@@ -12,6 +12,7 @@ export interface ChartPoint {
   breakBefore: boolean;
   partial: boolean;
   liveTps?: number;
+  averageDecodeTps?: number;
   averageModelTps?: number;
   averageSessionTps?: number;
   sessionOutputTokens?: number;
@@ -57,6 +58,7 @@ export interface ChartOptions {
 }
 const rateFields = [
   "liveTps",
+  "averageDecodeTps",
   "averageModelTps",
   "averageSessionTps",
   "sessionOutputTokens",
@@ -205,6 +207,9 @@ export function buildChartData(
       breakBefore: discontinuity,
       partial: p.partial,
       ...(p.liveTps === undefined ? {} : { liveTps: p.liveTps }),
+      ...(p.averageDecodeTps === undefined
+        ? {}
+        : { averageDecodeTps: p.averageDecodeTps }),
       ...(p.averageModelTps === undefined
         ? {}
         : { averageModelTps: p.averageModelTps }),

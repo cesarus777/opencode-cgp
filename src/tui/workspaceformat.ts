@@ -96,12 +96,16 @@ export function workspacePerformance(
     value === undefined || !Number.isFinite(value) ? "?" : value.toFixed(1);
   return {
     fresh,
+    paused: fresh && p.pausedTps !== undefined,
+    avg: fresh ? rate(p.averageDecodeTps) : "?",
     live: fresh
-      ? p.status === "waiting"
-        ? "waiting"
-        : p.liveTps === undefined
-          ? "?"
-          : `~${rate(p.liveTps)}`
+      ? p.pausedTps !== undefined
+        ? "~" + rate(p.pausedTps)
+        : p.status === "waiting"
+          ? "waiting"
+          : p.liveTps === undefined
+            ? "?"
+            : `~${rate(p.liveTps)}`
       : "?",
     ttft:
       fresh && p.ttftMs !== undefined
@@ -109,7 +113,13 @@ export function workspacePerformance(
         : "?",
     model: fresh ? rate(p.averageModelTps) : "?",
     session: fresh ? rate(p.averageSessionTps) : "?",
-    status: !p ? "unavailable" : fresh ? p.status : "stale / unavailable",
+    status: !p
+      ? "unavailable"
+      : fresh
+        ? p.pausedTps !== undefined
+          ? "paused · last speed"
+          : p.status
+        : "stale / unavailable",
     partial: p?.partial === true,
   };
 }
@@ -128,6 +138,9 @@ export function performanceDisplayRow(
     return row;
   const {
     liveTps: _live,
+    pausedTps: _paused,
+    averageDecodeTps: _avg,
+    latestDecodeTps: _decode,
     ttftMs: _ttft,
     averageModelTps: _model,
     averageSessionTps: _session,

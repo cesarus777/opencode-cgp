@@ -80,6 +80,12 @@ export const chartMetrics = [
     key: "sessionOutputTokens",
     source: "points",
   },
+  {
+    label: "Avg decode",
+    unit: "t/s",
+    key: "averageDecodeTps",
+    source: "points",
+  },
 ] as const;
 
 /** Plot only observed column peaks; leave missing data and gaps disconnected. */
@@ -172,6 +178,7 @@ export function historyChartLines(
       ChartPoint,
       | "liveTps"
       | "averageModelTps"
+      | "averageDecodeTps"
       | "averageSessionTps"
       | "sessionOutputTokens"
     >,

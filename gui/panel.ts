@@ -16,19 +16,23 @@ interface Response {
 }
 export const labels = {
   context: "Input context",
-  liveTps: "Live",
+  liveTps: "TPS",
+  averageDecodeTps: "AVG",
+  latestDecodeTps: "Last decode",
   latestRequestTps: "Last request",
   averageModelTps: "Model average",
   averageSessionTps: "Session average",
-  ttftMs: "First token",
+  ttftMs: "TTFT",
 };
 export type Metric = keyof typeof labels;
 const performanceKeys = [
   "liveTps",
+  "averageDecodeTps",
+  "ttftMs",
+  "latestDecodeTps",
   "latestRequestTps",
   "averageModelTps",
   "averageSessionTps",
-  "ttftMs",
 ] as const;
 type Sample = Partial<Record<Metric, number>>;
 export function formatReading(key: Metric, value: number) {
@@ -37,6 +41,7 @@ export function formatReading(key: Metric, value: number) {
   return value.toFixed(1) + " tokens/s";
 }
 interface State {
+  expanded?: boolean;
   chart?: Metric;
   epoch?: string;
   samples?: Sample[];
@@ -77,10 +82,20 @@ export class Panel {
       ? this.state
       : undefined;
   }
-  toggle(selection: Selection, key: Metric) {
+  toggle(selection: Selection, key: Metric | "performance") {
     const state = this.view(selection);
     if (!state?.row) return;
-    if (state.chart === key) delete state.chart;
+    if (key === "performance") {
+      state.expanded = !state.expanded;
+      if (
+        !state.expanded &&
+        state.chart &&
+        !["context", "liveTps", "averageDecodeTps", "ttftMs"].includes(
+          state.chart,
+        )
+      )
+        delete state.chart;
+    } else if (state.chart === key) delete state.chart;
     else state.chart = key;
     this.redraw();
   }
@@ -253,12 +268,24 @@ export function details(row: ContextSnapshot, now: number, staleMs: number) {
     .filter(Boolean)
     .join(" · ");
   const p = row.performance;
-  const performance = performanceKeys.flatMap((key) => {
-    const value = p?.[key];
-    return value === undefined
-      ? []
-      : [{ key, label: labels[key], value: formatReading(key, value) }];
-  });
+  const performance = p
+    ? performanceKeys.map((key) => {
+        const value = p[key];
+        return {
+          key,
+          label: labels[key],
+          value:
+            key === "liveTps" && p.pausedTps !== undefined
+              ? "~" + p.pausedTps.toFixed(1) + " paused"
+              : value === undefined
+                ? "—"
+                : key === "liveTps" || key === "averageDecodeTps"
+                  ? (key === "liveTps" && p.status === "streaming" ? "~" : "") +
+                    value.toFixed(1)
+                  : formatReading(key, value),
+        };
+      })
+    : [];
   return {
     pressure,
     distance:
@@ -274,7 +301,11 @@ export function details(row: ContextSnapshot, now: number, staleMs: number) {
     compaction,
     performanceStatus:
       p &&
-      [p.status, p.partial && "partial", p.tokenSource]
+      [
+        p.pausedTps !== undefined ? "paused" : p.status,
+        p.partial && "partial",
+        p.tokenSource,
+      ]
         .filter(Boolean)
         .join(" · "),
     performance,

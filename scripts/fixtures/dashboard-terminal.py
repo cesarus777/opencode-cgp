@@ -153,7 +153,7 @@ try:
         expect("History: ready")
         expect("Matched requests")
         baseline = action("counts")
-        for name in ["Avg model", "Avg session", "TTFT", "Request throughput", "Cumulative output", "Live TPS"]:
+        for name in ["Avg model", "Avg session", "TTFT", "Request throughput", "Cumulative output", "Avg decode", "Live TPS"]:
             key("\x1b[C")
             expect(name)
         key("]")

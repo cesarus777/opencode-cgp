@@ -22,6 +22,7 @@ import {
 import { loadTerminalRenderer } from "./command.ts";
 import { historyWindows } from "./view.ts";
 import { modelMetrics, terminalModelRow, terminalModels } from "./modelview.ts";
+import { chartMetrics } from "../tui/chartformat.ts";
 import { clip } from "../tui/format.ts";
 import {
   headerLines,
@@ -307,7 +308,9 @@ export class TerminalShell {
     }
     if (view.screen === "history" && !this.help) {
       if (name === "left" || name === "right") {
-        this.metric = (this.metric + (name === "left" ? 5 : 1)) % 6;
+        this.metric =
+          (this.metric + (name === "left" ? chartMetrics.length - 1 : 1)) %
+          chartMetrics.length;
         this.sample = 0;
         this.scroll = 0;
         return;

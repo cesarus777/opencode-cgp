@@ -856,7 +856,8 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
       return;
     if (
       event.type === "session.text.delta" ||
-      event.type === "session.reasoning.delta"
+      event.type === "session.reasoning.delta" ||
+      event.type === "session.tool.input.delta"
     ) {
       if (config.metrics.enabled)
         performance.delta(
@@ -865,6 +866,7 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
           event.id,
           event.created,
           event.data.delta.length,
+          event.type === "session.tool.input.delta",
         );
       return;
     }
@@ -953,6 +955,7 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
             id,
             event.data.assistantMessageID,
             event.data.tokens ? outputTokens(event.data.tokens) : undefined,
+            event.type === "session.step.failed",
           );
         const tokens = event.data.tokens && promptTokens(event.data.tokens);
         const request = requests.get(id);
@@ -1059,6 +1062,12 @@ export async function setup(ctx: Host, injectedSink?: TelemetrySink) {
         s.lastExecutionEnd = event.created;
         break;
       case "session.tool.called":
+        if (perfAccepted)
+          performance.toolCalled(
+            id,
+            event.data.assistantMessageID,
+            event.created,
+          );
         s.usage.toolCalls++;
         break;
     }

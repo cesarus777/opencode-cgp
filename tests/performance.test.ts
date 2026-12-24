@@ -22,10 +22,14 @@ test("rolling estimates count fractional chunks and TTFT includes reasoning; chu
   t.delta("root", "r", "e1", 1200, 2);
   expect(t.snapshot("root")).toMatchObject({
     ttftMs: 200,
-    liveTps: 5,
+
     estimatedOutputTokens: 1,
   });
-  at(3300);
+  expect(t.snapshot("root")?.liveTps).toBeUndefined();
+  t.delta("root", "r", "e3", 1300, 4);
+  at(1800);
+  expect(t.snapshot("root")?.liveTps).toBe(10);
+  at(3301);
   expect(t.snapshot("root")?.liveTps).toBe(0);
 });
 test("model averages are duration weighted and exclude tools; lifetime average includes idle", () => {
@@ -124,29 +128,104 @@ test("configuration validates configurable history and bounded sampling windows"
     expect(() => parseConfig(value)).toThrow();
 });
 
+test("live TPS excludes initial wait, tool calls and time since the latest output", () => {
+  const { tracker: t, at } = fixture();
+  t.start("root", "r", "build", "p/m", 1000);
+  t.delta("root", "r", "a", 4000, 80);
+  t.delta("root", "r", "b", 4200, 40);
+  at(4400);
+  expect(t.snapshot("root")?.liveTps).toBe(50);
+  t.toolCalled("root", "other", 4400);
+  expect(t.snapshot("root")?.liveTps).toBe(50);
+  t.toolCalled("root", "r", 4400);
+  t.delta("root", "r", "late", 4300, 4);
+  expect(t.snapshot("root")?.liveTps).toBe(0);
+  at(5200);
+  t.delta("root", "r", "c", 5200, 20);
+  expect(t.snapshot("root")?.liveTps).toBeUndefined();
+  at(5300);
+  t.delta("root", "r", "d", 5300, 40);
+  expect(t.snapshot("root")).toMatchObject({
+    liveTps: 100,
+    ttftMs: 3000,
+    estimatedOutputTokens: 46,
+  });
+});
+
 for (const windowMs of [100, 2000]) {
-  test(`rolling TPS expires each increment only after its full ${windowMs} ms window`, () => {
-    let now = 1000;
+  test(`rolling TPS uses distinct timestamps within the inclusive ${windowMs} ms window`, () => {
+    let now = 1100;
     const t = new PerformanceTracker(1, windowMs, () => now);
-    t.observe("s", now, 0);
-    t.start("s", "r", "build", "p/m", now);
-    now = 1050;
-    t.delta("s", "r", "startup", now, 4);
-    expect(t.snapshot("s")?.liveTps).toBe(20);
-    t.start("s", "r", "build", "p/m", 1100);
-    now = 2000;
-    t.delta("s", "r", "first", now, 40);
-    now = 2099;
-    t.delta("s", "r", "last", now, 40);
-    for (const [time, tokens] of [
-      [2000, 20],
-      [2001, 10],
-      [2098, 10],
-      [2099, 10],
-      [2100, 0],
-    ] as const) {
-      now = time + windowMs;
-      expect(t.snapshot("s")?.liveTps).toBe((tokens * 1000) / windowMs);
-    }
+    t.observe("s", 1000, 0);
+    t.start("s", "r", "build", "p/m", 1000);
+    t.delta("s", "r", "last", 1100, 40);
+    t.delta("s", "r", "first", 1000, 80);
+    t.delta("s", "r", "middle", 1050, 60);
+    now = 1000 + windowMs;
+    expect(t.snapshot("s")?.liveTps).toBe(250);
+    now++;
+    expect(t.snapshot("s")?.liveTps).toBe(100);
+    now = 1100 + windowMs;
+    expect(t.snapshot("s")?.liveTps).toBeUndefined();
+    now++;
+    expect(t.snapshot("s")?.liveTps).toBe(0);
   });
 }
+test("decode AVG weights generation intervals, excludes tools and survives restart", () => {
+  const { tracker: t, at } = fixture();
+  t.start("root", "r", "build", "p/m", 1000);
+  t.delta("root", "r", "a", 3000, 40, true);
+  t.delta("root", "r", "b", 3500, 120, true);
+  t.toolCalled("root", "r", 4000);
+  at(8000);
+  expect(t.snapshot("root")).toMatchObject({
+    ttftMs: 2000,
+    pausedTps: 60,
+    liveTps: 0,
+  });
+  t.streamed("root", "r", 9000);
+  t.settle("root", "r", 50);
+  expect(t.snapshot("root")).toMatchObject({
+    averageDecodeTps: 50,
+    decodeDurationMs: 1000,
+    averageModelTps: 6.25,
+  });
+  t.start("root", "s", "build", "p/m", 10000);
+  t.delta("root", "s", "a", 11000, 16);
+  t.delta("root", "s", "b", 11500, 64);
+  at(11500);
+  expect(t.snapshot("root")).toMatchObject({
+    charsPerToken: 3.2,
+    liveTps: 40,
+    estimatedOutputTokens: 25,
+  });
+  t.streamed("root", "s", 13000);
+  t.settle("root", "s", 25);
+  const restored = new PerformanceTracker(1);
+  restored.restore(t.checkpoint());
+  for (const tracker of [t, restored])
+    expect(tracker.snapshot("root")).toMatchObject({
+      decodeRequests: 2,
+      averageDecodeTps: 25,
+      decodeOutputTokens: 75,
+      decodeDurationMs: 3000,
+    });
+  t.start("root", "u", "build", "p/other", 14000);
+  expect(t.snapshot("root")).toMatchObject({
+    charsPerToken: 4,
+    latestDecodeTps: 12.5,
+  });
+});
+test("failed, tool calls without input and missing timing never train or inflate AVG", () => {
+  const { tracker: t } = fixture();
+  for (const id of ["failed", "tool", "missing"]) {
+    t.start("root", id, "build", "p/m", 1000);
+    t.delta("root", id, "one", 1200, 240);
+    if (id === "tool") t.toolCalled("root", id, 1400);
+    if (id !== "missing") t.streamed("root", id, 1500);
+    t.settle("root", id, 40, id === "failed");
+  }
+  t.start("root", "next", "build", "p/m", 2000);
+  expect(t.snapshot("root")?.averageDecodeTps).toBeUndefined();
+  expect(t.snapshot("root")?.charsPerToken).toBe(4);
+});

@@ -49,6 +49,8 @@ function measured(tokens: number): NonNullable<State> {
         completedRequests: 1,
         tokenSource: "estimated",
         liveTps: 43.5,
+        averageDecodeTps: 47.2,
+        latestDecodeTps: 48,
         latestRequestTps: 38,
         averageModelTps: 40,
         averageSessionTps: 39,
@@ -111,6 +113,7 @@ if (familyPanel.view(selection)?.family?.length !== members.length)
 const cases: Record<string, State> = {
   family: familyPanel.view(selection),
   normal: measured(46200),
+  performance: { ...measured(46200), expanded: true },
   chart: {
     ...measured(46200),
     chart: "liveTps",

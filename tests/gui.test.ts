@@ -71,9 +71,10 @@ test("missing usage stays unknown and partial performance preserves zeroes", () 
   expect(d.source).toBe("Usage unknown");
   expect(d.remaining).toBeUndefined();
   expect(d.performanceStatus).toBe("streaming · partial · estimated");
-  expect(d.performance).toEqual([
-    { key: "liveTps", label: "Live", value: "0.0 tokens/s" },
-    { key: "ttftMs", label: "First token", value: "0 ms" },
+  expect(d.performance.slice(0, 3)).toEqual([
+    { key: "liveTps", label: "TPS", value: "~0.0" },
+    { key: "averageDecodeTps", label: "AVG", value: "—" },
+    { key: "ttftMs", label: "TTFT", value: "0 ms" },
   ]);
 });
 

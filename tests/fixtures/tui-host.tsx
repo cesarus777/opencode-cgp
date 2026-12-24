@@ -315,7 +315,7 @@ try {
   run("context-guard.chart-previous");
   run("context-guard.chart-previous");
   await host.flush();
-  assert.match(host.captureCharFrame(), /Cumulative output/);
+  assert.match(host.captureCharFrame(), /Avg decode/);
   run("context-guard.chart-next");
   assert.equal(consumers, 1);
   assert.equal(historyReads.at(-1)?.sessionId, "s120");
@@ -757,6 +757,7 @@ try {
         observedSince: 1000,
         status: "streaming",
         liveTps: 42.8,
+        averageDecodeTps: 49.2,
         averageModelTps: 38.6,
         averageSessionTps: 12.4,
         ttftMs: 820,
@@ -777,9 +778,9 @@ try {
   let workspaceFrame = chartHost.captureCharFrame();
   assert.match(workspaceFrame, /Session family/);
   assert.match(workspaceFrame, /22% occupied/);
-  assert.match(workspaceFrame, /42.8 live TPS/);
+  assert.match(workspaceFrame, /42.8 TPS/);
   assert.match(workspaceFrame, /0.82s TTFT/);
-  assert.match(workspaceFrame, /38.6 model avg TPS/);
+  assert.match(workspaceFrame, /49.2 AVG/);
   assert.match(workspaceFrame, /Context history/);
   assert.match(workspaceFrame, /q close/);
   if (process.env.GUARD_NATIVE_CAPTURE) {
@@ -840,7 +841,7 @@ try {
   ]);
   await chartHost.flush();
   workspaceFrame = chartHost.captureCharFrame();
-  assert.doesNotMatch(workspaceFrame, /42.8 live TPS/);
+  assert.doesNotMatch(workspaceFrame, /42.8 TPS/);
   assert.match(workspaceFrame, /22% occupied/);
   setChartRows([performanceRoot, child]);
   run("context-guard.next");

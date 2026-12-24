@@ -150,6 +150,7 @@ export function WorkspaceSummary(props: {
   now: number | undefined;
   staleMs: number | undefined;
   live: boolean;
+  openPerformance: () => void;
 }) {
   const contextWidth = () => Math.floor((props.width - 1) * 0.55);
   const performanceWidth = () => props.width - contextWidth() - 1;
@@ -251,29 +252,24 @@ export function WorkspaceSummary(props: {
           border
           borderStyle="rounded"
           borderColor={color.text}
+          onMouseDown={props.openPerformance}
           title=" Performance "
           titleColor={color.accent}
           shouldFill={false}
           paddingLeft={1}
           paddingRight={1}
         >
-          <text fg={color.accent} attributes={attr.BOLD}>
-            {clip(`${performance().live} live TPS`, performanceWidth() - 4)}
+          <text
+            fg={performance().paused ? color.text : color.accent}
+            attributes={performance().paused ? attr.DIM : attr.BOLD}
+          >
+            {clip(`${performance().live} TPS`, performanceWidth() - 4)}
+          </text>
+          <text fg={color.text}>
+            {clip(`${performance().avg} AVG`, performanceWidth() - 4)}
           </text>
           <text fg={color.text}>
             {clip(`${performance().ttft} TTFT`, performanceWidth() - 4)}
-          </text>
-          <text fg={color.text}>
-            {clip(
-              `${performance().model} model avg TPS`,
-              performanceWidth() - 4,
-            )}
-          </text>
-          <text fg={color.text}>
-            {clip(
-              `${performance().session} session avg TPS`,
-              performanceWidth() - 4,
-            )}
           </text>
           <text fg={color.text} attributes={attr.DIM}>
             {clip(performance().status, performanceWidth() - 4)}
