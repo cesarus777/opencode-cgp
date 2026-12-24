@@ -32,6 +32,7 @@ export function setup(
   });
   let active: Selection | undefined;
   let timer: TaskHandle | undefined;
+  let wheel: { mode: "in" | "out" | "scroll"; timer: TaskHandle } | undefined;
   let pending = false;
   let disposed = false;
   function matches(s: Selection, route = app.Route()) {
@@ -53,8 +54,13 @@ export function setup(
     if (timer !== undefined) clock.cancel(timer);
     timer = undefined;
   }
+  function resetWheel() {
+    if (wheel) clock.cancel(wheel.timer);
+    wheel = undefined;
+  }
   function stop() {
     cancel();
+    resetWheel();
     if (active) panel.close(active);
     active = undefined;
     pending = false;
@@ -126,6 +132,7 @@ export function setup(
       if (connected) return read(active);
       // Invalidate the in-flight owner before any late reply can repaint.
       active = { ...active };
+      resetWheel();
       pending = false;
       panel.disconnect(active);
       schedule(active, refreshSeconds);
@@ -181,15 +188,35 @@ export function setup(
             tabs.Open({ sessionId, server: owner.server });
           }
         },
-        (key) => {
+        (action) => {
           if (
             owner &&
             owner === active &&
             same(owner, selection) &&
             matches(owner)
           )
-            panel.toggle(owner, key);
+            panel.dispatch(owner, action);
         },
+        wheel?.mode === "scroll"
+          ? undefined
+          : ({ ctrl, dy }, zoom) => {
+              if (!owner || owner !== active || !same(owner, selection) || !dy)
+                return;
+              // Desktop smooths a wheel notch into a burst of small deltas.
+              // For plain scrolling, release the canvas so the panel gets the rest.
+              const mode = !ctrl ? "scroll" : dy > 0 ? "in" : "out";
+              if (wheel?.mode === mode) return;
+              resetWheel();
+              wheel = {
+                mode,
+                timer: clock.delay(0.2, () => {
+                  wheel = undefined;
+                  if (mode === "scroll") signal.Fire();
+                }),
+              };
+              if (mode === "scroll") signal.Fire();
+              else zoom(mode === "in");
+            },
       );
     },
   });

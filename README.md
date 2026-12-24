@@ -117,7 +117,9 @@ Open the panel once. It reads immediately, follows Desktop session changes and c
 
 Click **Performance** to expand the three headline metrics (TPS, AVG and TTFT) with per-request, model and session rates, token totals and timing coverage. Click **Input context** or a **Performance** tile to expand its chart. Click again or choose **Hide** to collapse it. Selecting another metric switches charts. Each chart plots available readings in order from the last 60 panel refreshes, skipping missing values and stale context. Spacing represents readings, not elapsed time. History stays in memory and resets on session or model changes, monitor restart, disconnect or panel close.
 
-**Session family** appears when Desktop knows related sessions on the same server in the same workspace folder. Open any row to switch sessions. The tree shows the current session, its ancestors, siblings and nested subagents, including activity, model, input usage and pressure. Sessions without monitor data keep their activity status. The panel shows up to 256 sessions and reports omissions. See [Desktop validation](docs/testing.md#experimental-desktop-panel) for coverage and host limitations.
+Hover over the plot and hold **Ctrl** while scrolling up to zoom in or down to zoom out. You can also use **+** to spread the latest readings across the chart, **−** to fit more readings, or **All** to restore the full history. Each metric remembers its zoom until history resets. New readings appear on the right. Min and Max describe the visible readings. The vertical scale stays the same when you zoom.
+
+**Session family** appears below the current session’s metrics when Desktop knows related sessions on the same server in the same workspace folder. Open any row to switch sessions. The tree shows the current session, its ancestors, siblings and nested subagents, including activity, model, input usage and pressure. Sessions without monitor data keep their activity status. The panel shows up to 256 sessions and reports omissions. See [Desktop validation](docs/testing.md#experimental-desktop-panel) for coverage and host limitations.
 
 ## Standalone terminal dashboard
 

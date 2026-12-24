@@ -247,12 +247,16 @@ test("Desktop keeps 60 refreshes, excludes stale context and resets on model or 
   );
   for (let i = 0; i < 61; i++) await panel.refresh(selection);
   expect(panel.view(selection)?.samples).toHaveLength(60);
+  panel.dispatch(selection, "context");
+  panel.dispatch(selection, { chart: "context", limit: 30 });
   generatedAt += batch.health.staleMs + 1;
   await panel.refresh(selection);
   expect(panel.view(selection)?.samples?.at(-1)).toEqual({});
+  expect(panel.view(selection)?.chartLimits?.context).toBe(30);
   epoch += "-new";
   await panel.refresh(selection);
   expect(panel.view(selection)?.samples).toHaveLength(1);
+  expect(panel.view(selection)?.chartLimits).toBeUndefined();
   await panel.refresh(selection);
   model = "another/model";
   await panel.refresh(selection);

@@ -219,19 +219,24 @@ function harness() {
   };
 }
 
-function findPress(tree: unknown, key: string): () => void {
-  let press: (() => void) | undefined;
+function findHandler(tree: unknown, key: string, name: "onPress" | "onScroll") {
+  let handler: ((event?: unknown) => void) | undefined;
   function visit(value: unknown) {
     if (Array.isArray(value)) value.forEach(visit);
     else if (record(value)) {
-      const fn = value.onPress;
-      if (value.key === key && typeof fn === "function") press = () => fn();
+      const fn = value[name];
+      if (value.key === key && typeof fn === "function")
+        handler = (event) => fn(event);
       else Object.values(value).forEach(visit);
     }
   }
   visit(tree);
-  if (!press) throw new Error("Missing session action");
-  return press;
+  if (!handler) throw new Error(`Missing ${name} on ${key}`);
+  return handler;
+}
+
+function findPress(tree: unknown, key: string) {
+  return findHandler(tree, key, "onPress");
 }
 
 test("Desktop slash and palette command focus the routed session with one refresh timer", async () => {
@@ -288,6 +293,7 @@ test("Desktop follows nested agents and changing measurements without pressing R
     "unmeasured",
   ]);
   expect(h.text()).toContain("nested-agent");
+  expect(h.text()).toMatch(/Performance.*Session family · 5/);
   expect(h.text()).toContain("Not monitored");
   expect(h.text()).not.toContain("foreign");
   h.options.tokens = 400;
@@ -460,6 +466,86 @@ test("Desktop toggles one chart, updates it in place and isolates session histor
   h.close();
   expect(h.timers.size).toBe(0);
 });
+test("Desktop zoom follows the latest readings per chart without changing the vertical scale or fetching data", async () => {
+  const h = harness();
+  await h.focus();
+  const press = (key: string) => findPress(h.render(), key)();
+  press("liveTps");
+  for (const rate of [90, 3, 4, 5, 6]) {
+    h.options.liveTps = rate;
+    await h.tick(3);
+  }
+  expect(h.text()).toContain('"values":[0,90,3,4,5,6]');
+  expect(h.text()).toMatch(/"zoom-out"[^}]*"disabled":true/);
+  press("zoom-in");
+  expect(h.text()).toContain('"values":[3,4,5,6]');
+  expect(h.text()).toContain('"range":[0,90]');
+  expect(h.text()).toContain("Min 3.0 tokens/s · Max 6.0 tokens/s");
+  press("zoom-in");
+  expect(h.text()).toContain('"values":[5,6]');
+  expect(h.text()).toMatch(/"zoom-in"[^}]*"disabled":true/);
+  expect(h.calls).toHaveLength(6);
+  h.options.liveTps = 7;
+  await h.tick(3);
+  expect(h.text()).toContain('"values":[6,7]');
+  expect(h.text()).toContain("Last 2 of 7");
+  press("context");
+  expect(h.text()).toContain("7 readings");
+  press("zoom-in");
+  expect(h.text()).toContain('"values":[12.5,12.5,12.5,12.5]');
+  press("liveTps");
+  expect(h.text()).toContain("Last 2 of 7");
+  press("zoom-out");
+  expect(h.text()).toContain("Last 4 of 7");
+  press("zoom-out");
+  expect(h.text()).toContain("7 readings");
+  press("zoom-in");
+  press("zoom-in");
+  press("zoom-all");
+  expect(h.text()).toContain('"values":[0,90,3,4,5,6,7]');
+  expect(h.calls).toHaveLength(7);
+  h.close();
+  expect(h.timers.size).toBe(0);
+});
+
+test("Ctrl+wheel zooms the plot once per burst and releases ordinary scrolling to the panel", async () => {
+  const h = harness();
+  await h.focus();
+  for (let i = 1; i <= 8; i++) {
+    h.options.liveTps = i;
+    await h.tick(3);
+  }
+  findPress(h.render(), "liveTps")();
+  const wheel = () => findHandler(h.render(), "chart-zoom", "onScroll");
+  const release = async () => {
+    const entry = [...h.timers].find(([, timer]) => timer.seconds === 0.2);
+    if (!entry) throw new Error("Missing wheel timer");
+    h.timers.delete(entry[0]);
+    await entry[1].run();
+  };
+  wheel()({ ctrl: true, dx: 1, dy: 0 });
+  expect(h.timers.size).toBe(1);
+  wheel()({ ctrl: true, dy: 3 });
+  wheel()({ ctrl: true, dy: 0.5 });
+  expect(h.text()).toContain("Last 8 of 9");
+  await release();
+  wheel()({ ctrl: true, dy: 3 });
+  expect(h.text()).toContain("Last 4 of 9");
+  wheel()({ ctrl: true, dy: -3 });
+  expect(h.text()).toContain("Last 8 of 9");
+  wheel()({ ctrl: false, dy: -3 });
+  expect(h.text()).toContain("Last 8 of 9");
+  expect(wheel).toThrow("Missing onScroll");
+  await release();
+  wheel()({ ctrl: true, dy: -3 });
+  expect(h.text()).toContain("9 readings");
+  expect(h.calls).toHaveLength(9);
+  const late = wheel();
+  h.close();
+  late({ ctrl: true, dy: 3 });
+  expect(h.timers.size).toBe(0);
+});
+
 test("Performance expands in place, keeps live readings and resets on session change", async () => {
   const h = harness();
   await h.focus();

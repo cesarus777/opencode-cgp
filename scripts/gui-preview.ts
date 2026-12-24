@@ -110,17 +110,19 @@ const familyPanel = new Panel(
 await familyPanel.refresh(selection);
 if (familyPanel.view(selection)?.family?.length !== members.length)
   throw new Error("Incomplete Desktop family preview");
+const chart: NonNullable<State> = {
+  ...measured(46200),
+  chart: "liveTps",
+  samples: [12, 19, 32, 36, 32, 30, 35, 38, 31, 40, 39, 43.5].map(
+    (liveTps) => ({ liveTps }),
+  ),
+};
 const cases: Record<string, State> = {
   family: familyPanel.view(selection),
   normal: measured(46200),
   performance: { ...measured(46200), expanded: true },
-  chart: {
-    ...measured(46200),
-    chart: "liveTps",
-    samples: [12, 19, 32, 36, 32, 30, 35, 38, 31, 40, 39, 43.5].map(
-      (liveTps) => ({ liveTps }),
-    ),
-  },
+  chart,
+  zoomed: { ...chart, chartLimits: { liveTps: 4 } },
   near: measured(93500),
   crossed: {
     ...crossed,
@@ -162,6 +164,7 @@ const cases: Record<string, State> = {
 
 const escape = (value: unknown) => Bun.escapeHTML(String(value));
 const tags = [
+  "canvas",
   "chart",
   "row",
   "col",
@@ -243,6 +246,7 @@ function html(node: unknown): string {
   if (p.tabular) css.push("font-variant-numeric:tabular-nums");
   if (p.mono) css.push("font-family:monospace");
   if (p.shrink) css.push("flex-shrink:1");
+  if (p.disabled) css.push("opacity:0.5");
   if (p.border) css.push("border:1px solid var(--" + p.border + ")");
   if (p.fill) css.push("background:var(--" + p.fill + ")");
   if (p.color) css.push("color:var(--" + p.color + ")");

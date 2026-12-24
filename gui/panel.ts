@@ -25,6 +25,13 @@ export const labels = {
   ttftMs: "TTFT",
 };
 export type Metric = keyof typeof labels;
+export const historySize = 60;
+export const zoomSteps = [historySize, 30, 15, 8, 4, 2] as const;
+export type ChartLimit = (typeof zoomSteps)[number];
+export type PanelAction =
+  | Metric
+  | "performance"
+  | { chart: Metric; limit: ChartLimit };
 const performanceKeys = [
   "liveTps",
   "averageDecodeTps",
@@ -43,6 +50,7 @@ export function formatReading(key: Metric, value: number) {
 interface State {
   expanded?: boolean;
   chart?: Metric;
+  chartLimits?: Partial<Record<Metric, ChartLimit>>;
   epoch?: string;
   samples?: Sample[];
   selection: Selection;
@@ -82,10 +90,16 @@ export class Panel {
       ? this.state
       : undefined;
   }
-  toggle(selection: Selection, key: Metric | "performance") {
+  dispatch(selection: Selection, action: PanelAction) {
     const state = this.view(selection);
     if (!state?.row) return;
-    if (key === "performance") {
+    if (typeof action === "object") {
+      if (state.chart !== action.chart) return;
+      state.chartLimits = {
+        ...state.chartLimits,
+        [action.chart]: action.limit,
+      };
+    } else if (action === "performance") {
       state.expanded = !state.expanded;
       if (
         !state.expanded &&
@@ -95,8 +109,8 @@ export class Panel {
         )
       )
         delete state.chart;
-    } else if (state.chart === key) delete state.chart;
-    else state.chart = key;
+    } else if (state.chart === action) delete state.chart;
+    else state.chart = action;
     this.redraw();
   }
   close(selection: Selection) {
@@ -210,14 +224,16 @@ export class Panel {
         }
         const continuous =
           state.epoch === epoch && state.row?.model === row.model;
+        if (!continuous) delete state.chartLimits;
         state.samples = [
-          ...(continuous ? (state.samples?.slice(-59) ?? []) : []),
+          ...(continuous ? (state.samples?.slice(1 - historySize) ?? []) : []),
           sample,
         ];
         state.epoch = epoch;
         state.row = row;
       } else {
         delete state.chart;
+        delete state.chartLimits;
         delete state.samples;
         delete state.row;
         state.error = "This session is not monitored.";
