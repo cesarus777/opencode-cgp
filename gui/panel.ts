@@ -15,7 +15,7 @@ interface Response {
   json?: unknown;
 }
 export const labels = {
-  context: "Input context",
+  context: "Context",
   liveTps: "TPS",
   averageDecodeTps: "AVG",
   latestDecodeTps: "Last decode",
@@ -42,9 +42,25 @@ const performanceKeys = [
   "averageSessionTps",
 ] as const;
 type Sample = Partial<Record<Metric, number>>;
+export function formatCount(value?: number) {
+  if (value === undefined) return "—";
+  if (value < 1000) return String(value);
+  const unit = value >= 1_000_000 ? 1_000_000 : 1000;
+  // Truncate for display so the shortened count never overstates usage.
+  const scale = value < 100 * unit ? 10 : 1;
+  return (
+    Math.floor((value * scale) / unit) / scale + (unit === 1000 ? "k" : "M")
+  );
+}
+
+export function formatDuration(ms?: number) {
+  if (ms === undefined) return "—";
+  return ms < 1000 ? Math.round(ms) + " ms" : Math.round(ms / 100) / 10 + " s";
+}
+
 export function formatReading(key: Metric, value: number) {
   if (key === "context") return value.toFixed(1) + "%";
-  if (key === "ttftMs") return Math.round(value) + " ms";
+  if (key === "ttftMs") return formatDuration(value);
   return value.toFixed(1) + " tokens/s";
 }
 interface State {
@@ -250,30 +266,11 @@ export class Panel {
 }
 
 export function details(row: ContextSnapshot, now: number, staleMs: number) {
-  const { freshness, utilizationPercent, pressure, triggerDeltaTokens } =
-    metric(row, now, staleMs);
+  const { freshness, utilizationPercent, pressure } = metric(row, now, staleMs);
   const m = row.measurement;
   const capacity = row.capacityTokens;
   const used = m && freshness !== "invalid" ? m.tokens : undefined;
-  const source = !m
-    ? "Usage unknown"
-    : freshness === "invalid"
-      ? "Usage unavailable"
-      : [
-          m.confidence === "reported" ? "Provider reported" : "Estimated",
-          m.scope === "prepared-request"
-            ? "prepared request"
-            : "completed request",
-          Math.floor((now - m.at) / 1000) + "s old",
-          freshness,
-        ].join(" · ");
   const t = row.policy.triggerTokens;
-  const trigger =
-    t === undefined
-      ? "Unknown"
-      : t <= 0
-        ? "Incompatible with capacity"
-        : row.policy.comparison + " " + t + " tokens";
   const phase = row.compaction.phase;
   const compaction = [
     phase === "accepted"
@@ -284,37 +281,28 @@ export function details(row: ContextSnapshot, now: number, staleMs: number) {
     .filter(Boolean)
     .join(" · ");
   const p = row.performance;
-  const performance = p
-    ? performanceKeys.map((key) => {
-        const value = p[key];
-        return {
-          key,
-          label: labels[key],
-          value:
-            key === "liveTps" && p.pausedTps !== undefined
-              ? "~" + p.pausedTps.toFixed(1) + " paused"
-              : value === undefined
-                ? "—"
-                : key === "liveTps" || key === "averageDecodeTps"
-                  ? (key === "liveTps" && p.status === "streaming" ? "~" : "") +
-                    value.toFixed(1)
-                  : formatReading(key, value),
-        };
-      })
-    : [];
+  const performance = performanceKeys.map((key) => {
+    const value = p?.[key];
+    return {
+      key,
+      label: labels[key],
+      value:
+        key === "liveTps" && p?.pausedTps !== undefined
+          ? "~" + p.pausedTps.toFixed(1) + " paused"
+          : value === undefined
+            ? "—"
+            : key === "liveTps" || key === "averageDecodeTps"
+              ? (key === "liveTps" && p?.status === "streaming" ? "~" : "") +
+                value.toFixed(1)
+              : formatReading(key, value),
+    };
+  });
   return {
     pressure,
-    distance:
-      pressure === "unknown" || triggerDeltaTokens === undefined
+    compaction:
+      phase === "idle" && !row.compaction.blockedReason
         ? undefined
-        : triggerDeltaTokens === 0
-          ? "At threshold"
-          : Math.abs(triggerDeltaTokens) +
-            (Math.abs(triggerDeltaTokens) === 1 ? " token" : " tokens") +
-            (triggerDeltaTokens > 0 ? " below threshold" : " above threshold"),
-    source,
-    trigger,
-    compaction,
+        : compaction,
     performanceStatus:
       p &&
       [
@@ -330,11 +318,7 @@ export function details(row: ContextSnapshot, now: number, staleMs: number) {
       capacity && t !== undefined && t > 0 && t <= capacity
         ? 100 * (t / capacity)
         : undefined,
-    occupancy: (used ?? "—") + " / " + (capacity || "—") + " tokens",
-    remaining:
-      capacity && used !== undefined
-        ? Math.max(0, capacity - used) + " remaining"
-        : undefined,
+    occupancy: formatCount(used) + " / " + formatCount(capacity || undefined),
     stale: freshness === "stale",
   };
 }

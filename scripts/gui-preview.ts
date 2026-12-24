@@ -29,7 +29,7 @@ function measured(tokens: number): NonNullable<State> {
     row: {
       ...base,
       sessionId: selection.sessionId,
-      agent: "Workspace reviewer",
+      agent: "Workspace reviewer with a long agent name",
       capacityTokens: 128000,
       policy: {
         ...base.policy,
@@ -54,7 +54,7 @@ function measured(tokens: number): NonNullable<State> {
         latestRequestTps: 38,
         averageModelTps: 40,
         averageSessionTps: 39,
-        ttftMs: 326,
+        ttftMs: 1044,
       },
     },
   };
@@ -119,7 +119,7 @@ const chart: NonNullable<State> = {
 };
 const cases: Record<string, State> = {
   family: familyPanel.view(selection),
-  normal: measured(46200),
+  normal: measured(73262),
   performance: { ...measured(46200), expanded: true },
   chart,
   zoomed: { ...chart, chartLimits: { liveTps: 4 } },

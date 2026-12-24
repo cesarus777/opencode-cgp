@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1 — 2026-12-24
+
+- Simplify the Desktop panel with compact token counts and durations. Show the Guard mode in the header and hide idle compaction and session IDs.
+- Keep TPS, AVG and TTFT visible before the first reading. Show the session family below the metrics.
+- Zoom Desktop charts horizontally with Ctrl+scroll or the chart controls. Each chart remembers its zoom level.
+
 ## 0.8.0 — 2026-12-24
 
 - Show TPS, duration-weighted decode AVG and TTFT in the overview. Open Performance for model and session averages, last-request rates, timing coverage and charts.

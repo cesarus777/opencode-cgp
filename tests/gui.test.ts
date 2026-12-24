@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { Panel, details } from "../gui/panel.ts";
+import { Panel, details, formatReading } from "../gui/panel.ts";
 import { fixture } from "./snapshotfixture.ts";
 import { metric } from "../src/family.ts";
-import { measurementLabel, compactionLabel } from "../src/tui/statusformat.ts";
+import { compactionLabel } from "../src/tui/statusformat.ts";
 
 const selection = { server: "local", directory: "/one", sessionId: "root" };
 function snapshot() {
@@ -26,13 +26,9 @@ test("Desktop uses the TUI capacity, stale boundary and pending admission semant
   };
   const d = details(pending, 2000, 1000);
   expect(d.utilizationPercent).toBe(12.5);
-  expect(d.remaining).toBe("700 remaining");
   expect(d.marker).toBe(12.5);
-  expect(d.trigger).toBe(">= 100 tokens");
   expect(d.pressure).toBe("crossed");
   expect(d.stale).toBe(false);
-  expect(measurementLabel(tui)).toBe("Provider reported");
-  expect(d.source).toContain(measurementLabel(tui));
   expect(compactionLabel(tui)).toContain("waiting");
   expect(d.compaction).toContain("pending");
   const stale = details(row, 2001, 1000);
@@ -42,7 +38,7 @@ test("Desktop uses the TUI capacity, stale boundary and pending admission semant
   expect(
     details({ ...row, model: "changed" }, 1000, 1000).utilizationPercent,
   ).toBeUndefined();
-  expect(details(row, 999, 1000).source).toBe("Usage unavailable");
+  expect(details(row, 999, 1000).occupancy).toBe("— / 800");
 });
 
 test("missing usage stays unknown and partial performance preserves zeroes", () => {
@@ -68,8 +64,7 @@ test("missing usage stays unknown and partial performance preserves zeroes", () 
     1000,
     1000,
   );
-  expect(d.source).toBe("Usage unknown");
-  expect(d.remaining).toBeUndefined();
+  expect(d.occupancy).toBe("— / 800");
   expect(d.performanceStatus).toBe("streaming · partial · estimated");
   expect(d.performance.slice(0, 3)).toEqual([
     { key: "liveTps", label: "TPS", value: "~0.0" },
@@ -191,7 +186,7 @@ test("focus and retry issue only directory-scoped monitor reads for the selected
   expect(calls).toEqual([read, read]);
 });
 
-test("Desktop pressure and threshold distance follow the policy comparison and freshness", () => {
+test("Desktop pressure follows the policy comparison and freshness", () => {
   const row = snapshot().upserts[0]!;
   function read(tokens: number, comparison: ">" | ">=" = ">=", now = 1000) {
     return details(
@@ -206,25 +201,19 @@ test("Desktop pressure and threshold distance follow the policy comparison and f
   }
   expect(read(89)).toMatchObject({
     pressure: "normal",
-    distance: "11 tokens below threshold",
   });
   expect(read(90).pressure).toBe("near");
-  expect(read(99).distance).toBe("1 token below threshold");
   expect(read(100, ">")).toMatchObject({
     pressure: "near",
-    distance: "At threshold",
   });
   expect(read(100)).toMatchObject({
     pressure: "crossed",
-    distance: "At threshold",
   });
   expect(read(810)).toMatchObject({
     utilizationPercent: 101.25,
-    distance: "710 tokens above threshold",
   });
   expect(read(110, ">=", 2001)).toMatchObject({
     pressure: "unknown",
-    distance: undefined,
     stale: true,
   });
 });
@@ -261,4 +250,22 @@ test("Desktop keeps 60 refreshes, excludes stale context and resets on model or 
   model = "another/model";
   await panel.refresh(selection);
   expect(panel.view(selection)?.samples).toHaveLength(1);
+});
+
+test("Desktop shortens counts and durations without changing the context percentage", () => {
+  const row = snapshot().upserts[0]!;
+  const d = details(
+    {
+      ...row,
+      capacityTokens: 492288,
+      measurement: { ...row.measurement!, tokens: 73262 },
+    },
+    1000,
+    1000,
+  );
+  expect(d.occupancy).toBe("73.2k / 492k");
+  expect(d.utilizationPercent).toBeCloseTo(14.882);
+  expect(formatReading("ttftMs", 999)).toBe("999 ms");
+  expect(formatReading("ttftMs", 1044)).toBe("1 s");
+  expect(formatReading("ttftMs", 1250)).toBe("1.3 s");
 });

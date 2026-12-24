@@ -81,6 +81,12 @@ try {
     texts.includes("Session family · 4"),
     "Expected the native root and three children",
   );
+  assert.ok(
+    ["Performance", "TPS", "AVG", "TTFT"].every((label) =>
+      texts.includes(label),
+    ),
+    "Expected the performance overview before the first timing sample",
+  );
   // Each timer-driven read adds 100 tokens to an 800 token capacity fixture.
   assert.ok(
     texts.includes("25.0%") &&

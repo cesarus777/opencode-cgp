@@ -99,14 +99,70 @@ test("Desktop mutes stale estimates and removes the old reading on retry failure
   );
   expect(failed).toContainEqual({
     kind: "text",
-    args: ["Last known enforcement", expect.anything()],
+    args: ["Last known mode · Auto-compaction paused", expect.anything()],
   });
-  expect(failed).toContainEqual({
-    kind: "pill",
-    args: [{ text: "Suspended", tone: "danger" }],
+  expect(stale).toContainEqual({
+    kind: "text",
+    args: ["Auto-compaction paused", expect.anything()],
   });
   expect(failed).not.toContainEqual({
     kind: "text",
     args: ["≈12.5%", expect.anything()],
   });
+});
+
+test("Desktop hides session identifiers, diagnostic text and idle compaction", () => {
+  const nodes = render(
+    { ...state, row: { ...row, sessionId: "ses_private" } },
+    280,
+  );
+  const output = JSON.stringify(nodes);
+  for (const text of [
+    "ses_private",
+    "Input context",
+    "Chart",
+    "remaining",
+    " tokens",
+    "Provider reported",
+    "Trigger >=",
+    "Compaction",
+    "Enforcement",
+  ])
+    expect(output).not.toContain(text);
+  expect(output).toContain("Monitor only");
+  expect(output).toContain("100 / 800");
+  expect(
+    JSON.stringify(
+      render(
+        {
+          ...state,
+          row: { ...row, compaction: { ...row.compaction, phase: "accepted" } },
+        },
+        280,
+      ),
+    ),
+  ).toContain("Compaction · Accepted · pending start");
+});
+
+test("Desktop keeps the performance overview before the first reading", () => {
+  const { performance, ...unmeasured } = row;
+  const nodes = render({ ...state, row: unmeasured }, 280);
+  for (const label of ["Performance", "TPS", "AVG", "TTFT"]) {
+    expect(nodes).toContainEqual({
+      kind: "text",
+      args: [label, expect.anything()],
+    });
+  }
+  expect(
+    nodes.filter(
+      (node) =>
+        node &&
+        typeof node === "object" &&
+        "kind" in node &&
+        node.kind === "text" &&
+        "args" in node &&
+        Array.isArray(node.args) &&
+        node.args[0] === "—",
+    ),
+  ).toHaveLength(3);
 });

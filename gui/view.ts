@@ -8,7 +8,8 @@ import {
   type ChartLimit,
   type PanelAction,
   details,
-  refreshSeconds,
+  formatCount,
+  formatDuration,
   type Panel,
 } from "./panel.ts";
 import type { ContextSnapshot, MonitorHealth } from "../src/snapshot-types.ts";
@@ -23,11 +24,11 @@ const card = {
 } as const;
 
 const modes = {
-  observing: { text: "Observing", tone: "accent" },
-  available: { text: "Enforcing", tone: "success" },
-  suspended: { text: "Suspended", tone: "danger" },
-  disabled: { text: "Disabled" },
-} as const;
+  observing: "Monitor only",
+  available: "Auto-compaction on",
+  suspended: "Auto-compaction paused",
+  disabled: "Guard disabled",
+};
 
 const pressures = {
   crossed: { text: "Trigger crossed", tone: "danger", color: "status-danger" },
@@ -179,13 +180,6 @@ function sessionCard(
         row.agent &&
           row.model &&
           ui.text(row.model, { size: 12, color: "text-weak", truncate: true }),
-        ui.text(row.sessionId, {
-          size: 11,
-          mono: true,
-          selectable: true,
-          truncate: true,
-          color: "text-weak",
-        }),
       ]),
       ui.pill(
         d.stale
@@ -203,14 +197,6 @@ function sessionCard(
         onPress: () => dispatch("context"),
       },
       [
-        ui.row({ w: "full", justify: "between" }, [
-          caption(ui, "Input context"),
-          caption(
-            ui,
-            state.chart === "context" ? "Hide chart ▴" : "Chart ▾",
-            "accent",
-          ),
-        ]),
         ui.row(
           {
             align: "center",
@@ -226,10 +212,7 @@ function sessionCard(
                 : (estimate ? "≈" : "") + percent.toFixed(1) + "%",
               { size: narrow ? 20 : 24, weight: "semibold", tabular: true },
             ),
-            ui.col({ gap: 2 }, [
-              ui.text(d.occupancy, { size: 12, mono: true, wrap: true }),
-              d.remaining && caption(ui, d.remaining),
-            ]),
+            ui.text(d.occupancy, { size: 12, tabular: true, wrap: true }),
           ],
         ),
         ui.col({ w: "full", h: 8, radius: 4, fill: "surface-3" }, [
@@ -249,82 +232,83 @@ function sessionCard(
         ]),
       ],
     ),
-    ui.row({ w: "full", wrap: true, gap: 6, justify: "between" }, [
-      ui.text("Trigger " + d.trigger, { size: 12, tabular: true, wrap: true }),
-      d.distance && caption(ui, d.distance, color),
-    ]),
-    caption(ui, d.source, d.stale ? "status-warning" : "text-weak"),
     state.chart === "context" && history(ui, state, dispatch, wheel),
-    ui.divider(),
-    heading(ui, "Compaction"),
-    caption(ui, d.compaction),
+    d.compaction &&
+      caption(
+        ui,
+        "Compaction · " + d.compaction,
+        row.compaction.phase === "blocked" ||
+          row.compaction.phase === "uncertain"
+          ? "status-warning"
+          : "text-strong",
+      ),
     ...(row.compaction.verification?.warnings ?? []).map((warning) =>
       caption(ui, warning.replaceAll("-", " "), "status-danger"),
     ),
-    d.performanceStatus && ui.divider(),
-    d.performanceStatus &&
-      ui.row(
-        {
-          w: "full",
-          key: "performance",
-          justify: "between",
-          align: "center",
-          hover: "surface-hover",
-          onPress: () => dispatch("performance"),
-        },
-        [
-          heading(ui, "Performance"),
-          caption(ui, state.expanded ? "Less ▴" : "Details ▾", "accent"),
-        ],
-      ),
-    d.performanceStatus && caption(ui, d.performanceStatus),
-    d.performance.length > 0 &&
-      ui.row(
-        { w: "full", gap: 6, wrap: true },
-        d.performance
-          .slice(0, state.expanded ? undefined : 3)
-          .map((stat, index) =>
-            ui.frame(
-              {
-                fill: "surface-2",
-                key: stat.key,
-                onPress: () => dispatch(stat.key),
-                hover: "surface-hover",
-                border: state.chart === stat.key ? "accent" : "border-weak",
-                radius: 6,
-                pad: 8,
-                gap: 3,
-                grow: 1,
-                minW: index < 3 ? 68 : 104,
-              },
-              [
-                ui.row({ w: "full", justify: "between", align: "center" }, [
-                  ui.text(stat.label, {
-                    size: 11,
-                    color: "text-weak",
-                    wrap: true,
-                    shrink: true,
-                  }),
-                  ui.text(state.chart === stat.key ? "▴" : "▾", {
-                    size: 11,
-                    color: "accent",
-                  }),
-                ]),
-                ui.text(stat.value, {
-                  color:
-                    stat.key === "liveTps" &&
-                    row.performance?.pausedTps !== undefined
-                      ? "text-weak"
-                      : "text-strong",
-                  size: 12,
-                  tabular: true,
-                  weight: "semibold",
+    ui.divider(),
+    !row.performance
+      ? heading(ui, "Performance")
+      : ui.row(
+          {
+            w: "full",
+            key: "performance",
+            justify: "between",
+            align: "center",
+            hover: "surface-hover",
+            onPress: () => dispatch("performance"),
+          },
+          [
+            heading(ui, "Performance"),
+            caption(ui, state.expanded ? "Less ▴" : "Details ▾", "accent"),
+          ],
+        ),
+    state.expanded && d.performanceStatus && caption(ui, d.performanceStatus),
+    ui.row(
+      { w: "full", gap: 6, wrap: true },
+      d.performance
+        .slice(0, state.expanded && row.performance ? undefined : 3)
+        .map((stat, index) =>
+          ui.frame(
+            {
+              fill: "surface-2",
+              key: stat.key,
+              onPress: () => dispatch(stat.key),
+              hover: "surface-hover",
+              border: state.chart === stat.key ? "accent" : "border-weak",
+              radius: 6,
+              pad: 8,
+              gap: 3,
+              grow: 1,
+              minW: index < 3 ? 68 : 104,
+            },
+            [
+              ui.row({ w: "full", justify: "between", align: "center" }, [
+                ui.text(stat.label, {
+                  size: 11,
+                  color: "text-weak",
                   wrap: true,
+                  shrink: true,
                 }),
-              ],
-            ),
+                ui.text(state.chart === stat.key ? "▴" : "▾", {
+                  size: 11,
+                  color: "accent",
+                }),
+              ]),
+              ui.text(stat.value, {
+                color:
+                  stat.key === "liveTps" &&
+                  row.performance?.pausedTps !== undefined
+                    ? "text-weak"
+                    : "text-strong",
+                size: 12,
+                tabular: true,
+                weight: "semibold",
+                wrap: true,
+              }),
+            ],
           ),
-      ),
+        ),
+    ),
     state.chart &&
       state.chart !== "context" &&
       history(ui, state, dispatch, wheel),
@@ -337,19 +321,19 @@ function sessionCard(
         ),
         caption(
           ui,
-          `Decode · ${row.performance.decodeRequests ?? "—"}/${row.performance.completedRequests} requests · ${row.performance.decodeOutputTokens ?? "—"} tokens in ${row.performance.decodeDurationMs ?? "—"} ms`,
+          `Decode · ${row.performance.decodeRequests ?? "—"}/${row.performance.completedRequests} requests · ${formatCount(row.performance.decodeOutputTokens)} tokens in ${formatDuration(row.performance.decodeDurationMs)}`,
         ),
         caption(
           ui,
-          `Model · ${row.performance.modelOutputTokens} tokens in ${row.performance.modelDurationMs} ms including TTFT`,
+          `Model · ${formatCount(row.performance.modelOutputTokens)} tokens in ${formatDuration(row.performance.modelDurationMs)} including TTFT`,
         ),
         caption(
           ui,
-          `Session · ${row.performance.sessionOutputTokens ?? "—"} tokens · average includes idle and tools`,
+          `Session · ${formatCount(row.performance.sessionOutputTokens)} tokens · average includes idle and tools`,
         ),
         caption(
           ui,
-          `Request · ${row.performance.requestOutputTokens ?? "~" + row.performance.estimatedOutputTokens.toFixed(1)} tokens · ${row.performance.charsPerToken?.toFixed(2) ?? "—"} chars/token`,
+          `Request · ${row.performance.requestOutputTokens === undefined ? "~" + formatCount(Number(row.performance.estimatedOutputTokens.toFixed(1))) : formatCount(row.performance.requestOutputTokens)} tokens · ${row.performance.charsPerToken?.toFixed(2) ?? "—"} chars/token`,
         ),
       ]),
   ]);
@@ -364,9 +348,10 @@ function familyCard(
 ) {
   const counts = new Map<string, number>();
   for (const row of rows) {
-    const name = row.agent ?? row.snapshot?.agent;
-    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+    const name = row.agent ?? row.snapshot?.agent ?? "Session";
+    counts.set(name, (counts.get(name) ?? 0) + 1);
   }
+  const ordinals = new Map<string, number>();
   const running = rows.filter((r) => r.status === "Running").length;
   return ui.frame(card, [
     ui.row(
@@ -384,7 +369,9 @@ function familyCard(
       },
       rows.map(({ id, depth, status, agent, model, snapshot, usage }) => {
         const selected = id === current;
-        const name = agent ?? snapshot?.agent;
+        const name = agent ?? snapshot?.agent ?? "Session";
+        const ordinal = (ordinals.get(name) ?? 0) + 1;
+        ordinals.set(name, ordinal);
         const percent = usage.utilizationPercent;
         const { color, text } = pressures[usage.pressure];
         const stale = usage.freshness === "stale";
@@ -432,7 +419,7 @@ function familyCard(
               ]),
             ui.col({ grow: 1, shrink: true, minW: 0, gap: 3, pad: 5 }, [
               ui.row({ w: "full", gap: 6, align: "center" }, [
-                ui.text((selected ? "● " : "") + (name ?? id), {
+                ui.text((selected ? "● " : "") + name, {
                   grow: 1,
                   minW: 0,
                   shrink: true,
@@ -441,9 +428,8 @@ function familyCard(
                   size: 12,
                   color: selected ? "accent" : "text-strong",
                 }),
-                name &&
-                  (counts.get(name) ?? 0) > 1 &&
-                  ui.text(id.slice(-6), {
+                (counts.get(name) ?? 0) > 1 &&
+                  ui.text("#" + ordinal, {
                     size: 10,
                     mono: true,
                     color: "text-weak",
@@ -533,10 +519,15 @@ export function renderPanel(
             size: narrow ? 13 : 15,
             weight: "semibold",
           }),
-          ui.text("Auto-refresh · " + refreshSeconds + "s", {
-            size: 11,
-            color: "text-weak",
-          }),
+          health &&
+            state.generatedAt !== undefined &&
+            ui.text(modes[health.enforcement], {
+              size: 11,
+              color:
+                suspended || health.enforcement === "disabled"
+                  ? "status-warning"
+                  : "text-weak",
+            }),
         ]),
         ui.spacer({ grow: 1 }),
         ui.button({
@@ -546,33 +537,18 @@ export function renderPanel(
         }),
       ]),
       health &&
+        (state.generatedAt === undefined || health.reasons.length > 0) &&
         ui.frame(
           { ...card, fill: suspended ? "status-warning-bg" : "surface-1" },
           [
-            ui.row(
-              {
-                w: "full",
-                justify: "between",
-                align: "center",
-                wrap: true,
-                gap: 6,
-              },
-              [
-                heading(
-                  ui,
-                  state.generatedAt === undefined
-                    ? "Last known enforcement"
-                    : "Enforcement",
-                ),
-                ui.pill(modes[health.enforcement]),
-              ],
-            ),
-            ...health.reasons.map((reason) =>
+            state.generatedAt === undefined &&
               caption(
                 ui,
-                reason.replaceAll("-", " "),
-                suspended ? "status-warning" : "text-weak",
+                "Last known mode · " + modes[health.enforcement],
+                "status-warning",
               ),
+            ...health.reasons.map((reason) =>
+              caption(ui, reason.replaceAll("-", " "), "status-warning"),
             ),
           ],
         ),

@@ -259,7 +259,7 @@ test("Desktop slash and palette command focus the routed session with one refres
   h.routeChanged.fire(h.route);
   h.options.tokens = 400;
   await h.invoke();
-  expect(h.text()).toContain("400 / 800 tokens");
+  expect(h.text()).toContain("400 / 800");
   expect(h.calls.at(-1)).toEqual(["root", "child"]);
   expect(h.opened).toHaveLength(0);
   h.close();
@@ -395,7 +395,7 @@ test("Desktop drops a disconnected read and immediately recovers on reconnect", 
   h.options.wait = wait.promise;
   const late = h.tick(3);
   h.connected.fire(false);
-  expect(h.text()).toContain("Last known enforcement");
+  expect(h.text()).toContain("Last known mode");
   expect(h.text()).not.toContain("12.5%");
   wait.resolve();
   await late;
@@ -414,8 +414,8 @@ test("Desktop distinguishes concurrent agents with the same name and ignores for
     { ...member("ses_654321", "root"), agent: "Explore" },
   );
   await h.focus();
-  expect(h.text()).toContain('"123456"');
-  expect(h.text()).toContain('"654321"');
+  expect(h.text()).toContain('"#1"');
+  expect(h.text()).toContain('"#2"');
   h.changed.fire({ ...member("stranger", "root"), serverId: "remote" });
   h.changed.fire(member("unrelated"));
   await h.tick(3);
