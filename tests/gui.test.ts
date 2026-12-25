@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Panel, details, formatReading } from "../gui/panel.ts";
+import { Panel, details, formatReading, maxHistorySize } from "../gui/panel.ts";
 import { fixture } from "./snapshotfixture.ts";
 import { metric } from "../src/family.ts";
 import { compactionLabel } from "../src/tui/statusformat.ts";
@@ -218,7 +218,7 @@ test("Desktop pressure follows the policy comparison and freshness", () => {
   });
 });
 
-test("Desktop keeps 60 refreshes, excludes stale context and resets on model or epoch changes", async () => {
+test("Desktop retains bounded history beyond 60 refreshes, excludes stale context and resets on model or epoch changes", async () => {
   const batch = snapshot();
   const row = batch.upserts[0]!;
   let model = row.model;
@@ -234,14 +234,14 @@ test("Desktop keeps 60 refreshes, excludes stale context and resets on model or 
       }),
     () => {},
   );
-  for (let i = 0; i < 61; i++) await panel.refresh(selection);
-  expect(panel.view(selection)?.samples).toHaveLength(60);
+  for (let i = 0; i < maxHistorySize + 1; i++) await panel.refresh(selection);
+  expect(panel.view(selection)?.samples).toHaveLength(maxHistorySize);
   panel.dispatch(selection, "context");
-  panel.dispatch(selection, { chart: "context", limit: 30 });
+  panel.dispatch(selection, { chart: "context", limit: 120 });
   generatedAt += batch.health.staleMs + 1;
   await panel.refresh(selection);
   expect(panel.view(selection)?.samples?.at(-1)).toEqual({});
-  expect(panel.view(selection)?.chartLimits?.context).toBe(30);
+  expect(panel.view(selection)?.chartLimits?.context).toBe(120);
   epoch += "-new";
   await panel.refresh(selection);
   expect(panel.view(selection)?.samples).toHaveLength(1);

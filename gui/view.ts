@@ -4,6 +4,7 @@ import {
   labels,
   formatReading,
   historySize,
+  maxHistorySize,
   performanceKeys,
   zoomSteps,
   type ChartLimit,
@@ -64,7 +65,10 @@ function history(
   // Skip steps that would display the same points on a short history.
   const closer = zoomSteps.find((n) => n < values.length);
   const wider =
-    zoomSteps.findLast((n) => n > limit && n < readings.length) ?? historySize;
+    limit < readings.length
+      ? (zoomSteps.findLast((n) => n > limit && n < readings.length) ??
+        maxHistorySize)
+      : undefined;
   const ceiling = Math.max(key === "context" ? 100 : 1, ...readings);
   const zoom = (target: ChartLimit | undefined) => {
     if (target !== undefined && target !== limit)
@@ -75,6 +79,7 @@ function history(
     text: string,
     label: string,
     target: ChartLimit | undefined,
+    disabled = false,
   ) =>
     ui.button({
       key: id,
@@ -82,7 +87,7 @@ function history(
       label,
       help: label,
       size: "small",
-      disabled: target === undefined || target === limit,
+      disabled: disabled || target === undefined || target === limit,
       onPress: () => zoom(target),
     });
   return ui.col(
@@ -149,7 +154,7 @@ function history(
               [
                 caption(
                   ui,
-                  limit === historySize
+                  limit >= readings.length
                     ? readings.length + " readings"
                     : "Last " + values.length + " of " + readings.length,
                   "text-strong",
@@ -161,7 +166,8 @@ function history(
                     "zoom-all",
                     "All",
                     "Show all readings",
-                    historySize,
+                    maxHistorySize,
+                    limit >= readings.length,
                   ),
                 ]),
               ],

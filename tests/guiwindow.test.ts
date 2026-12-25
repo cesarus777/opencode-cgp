@@ -525,6 +525,29 @@ test("Desktop zoom follows the latest readings per chart without changing the ve
   expect(h.timers.size).toBe(0);
 });
 
+test("Desktop zooms out beyond the latest 60 retained readings", async () => {
+  const h = harness();
+  await h.focus();
+  const press = (key: string) => findPress(h.render(), key)();
+  for (let i = 1; i <= 120; i++) {
+    h.options.liveTps = i;
+    await h.tick(3);
+  }
+  press("liveTps");
+  expect(h.text()).toContain("Last 60 of 121");
+  press("zoom-out");
+  expect(h.text()).toContain("Last 120 of 121");
+  press("zoom-out");
+  expect(h.text()).toContain("121 readings");
+  expect(h.text()).toMatch(/"zoom-out"[^}]*"disabled":true/);
+  expect(h.text()).toMatch(/"zoom-all"[^}]*"disabled":true/);
+  press("zoom-in");
+  expect(h.text()).toContain("Last 120 of 121");
+  expect(h.calls).toHaveLength(121);
+  h.close();
+  expect(h.timers.size).toBe(0);
+});
+
 test("Ctrl+wheel zooms the plot once per burst and releases ordinary scrolling to the panel", async () => {
   const h = harness();
   await h.focus();

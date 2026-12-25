@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.8.2 — 2026-12-25
 
 - Keep multiple Desktop metric charts open at once. Each chart toggles, hides and zooms independently while sharing the session history.
+- Retain 240 Desktop chart readings and allow zooming out beyond the latest 60.
 
 ## 0.8.1 — 2026-12-24
 

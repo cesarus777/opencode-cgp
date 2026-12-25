@@ -1,6 +1,6 @@
 id = "context-guard"
 name = "Context Guard"
-version = "0.8.1"
+version = "0.8.2"
 contract = "1.22"
 entry = "init.ts"
 capabilities = ["server-rpc"]

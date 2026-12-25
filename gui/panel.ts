@@ -26,7 +26,17 @@ export const labels = {
 };
 export type Metric = keyof typeof labels;
 export const historySize = 60;
-export const zoomSteps = [historySize, 30, 15, 8, 4, 2] as const;
+export const maxHistorySize = 240;
+export const zoomSteps = [
+  maxHistorySize,
+  120,
+  historySize,
+  30,
+  15,
+  8,
+  4,
+  2,
+] as const;
 export type ChartLimit = (typeof zoomSteps)[number];
 export type PanelAction =
   | Metric
@@ -251,7 +261,9 @@ export class Panel {
           state.epoch === epoch && state.row?.model === row.model;
         if (!continuous) delete state.chartLimits;
         state.samples = [
-          ...(continuous ? (state.samples?.slice(1 - historySize) ?? []) : []),
+          ...(continuous
+            ? (state.samples?.slice(1 - maxHistorySize) ?? [])
+            : []),
           sample,
         ];
         state.epoch = epoch;
