@@ -32,7 +32,7 @@ export type PanelAction =
   | Metric
   | "performance"
   | { chart: Metric; limit: ChartLimit };
-const performanceKeys = [
+export const performanceKeys = [
   "liveTps",
   "averageDecodeTps",
   "ttftMs",
@@ -63,9 +63,15 @@ export function formatReading(key: Metric, value: number) {
   if (key === "ttftMs") return formatDuration(value);
   return value.toFixed(1) + " tokens/s";
 }
+const overviewCharts: readonly Metric[] = [
+  "context",
+  "liveTps",
+  "averageDecodeTps",
+  "ttftMs",
+];
 interface State {
   expanded?: boolean;
-  chart?: Metric;
+  charts?: Metric[];
   chartLimits?: Partial<Record<Metric, ChartLimit>>;
   epoch?: string;
   samples?: Sample[];
@@ -109,24 +115,27 @@ export class Panel {
   dispatch(selection: Selection, action: PanelAction) {
     const state = this.view(selection);
     if (!state?.row) return;
+    const charts = state.charts ?? [];
     if (typeof action === "object") {
-      if (state.chart !== action.chart) return;
+      if (!charts.includes(action.chart)) return;
       state.chartLimits = {
         ...state.chartLimits,
         [action.chart]: action.limit,
       };
     } else if (action === "performance") {
       state.expanded = !state.expanded;
-      if (
-        !state.expanded &&
-        state.chart &&
-        !["context", "liveTps", "averageDecodeTps", "ttftMs"].includes(
-          state.chart,
-        )
-      )
-        delete state.chart;
-    } else if (state.chart === action) delete state.chart;
-    else state.chart = action;
+      if (!state.expanded) {
+        const visible = charts.filter((key) => overviewCharts.includes(key));
+        if (visible.length) state.charts = visible;
+        else delete state.charts;
+      }
+    } else {
+      const next = charts.includes(action)
+        ? charts.filter((key) => key !== action)
+        : [...charts, action];
+      if (next.length) state.charts = next;
+      else delete state.charts;
+    }
     this.redraw();
   }
   close(selection: Selection) {
@@ -248,7 +257,7 @@ export class Panel {
         state.epoch = epoch;
         state.row = row;
       } else {
-        delete state.chart;
+        delete state.charts;
         delete state.chartLimits;
         delete state.samples;
         delete state.row;

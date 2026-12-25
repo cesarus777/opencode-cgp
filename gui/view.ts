@@ -4,8 +4,10 @@ import {
   labels,
   formatReading,
   historySize,
+  performanceKeys,
   zoomSteps,
   type ChartLimit,
+  type Metric,
   type PanelAction,
   details,
   formatCount,
@@ -52,11 +54,10 @@ type PanelState = NonNullable<ReturnType<Panel["view"]>>;
 function history(
   ui: UI,
   state: PanelState,
+  key: Metric,
   dispatch: (action: PanelAction) => void,
   wheel?: ChartWheel,
 ) {
-  const key = state.chart;
-  if (!key) return null;
   const readings = (state.samples ?? []).flatMap((sample) => sample[key] ?? []);
   const limit = state.chartLimits?.[key] ?? historySize;
   const values = readings.slice(-limit);
@@ -84,75 +85,90 @@ function history(
       disabled: target === undefined || target === limit,
       onPress: () => zoom(target),
     });
-  return ui.col({ w: "full", gap: 5, pad: 8, radius: 6, fill: "surface-2" }, [
-    ui.row(
-      { w: "full", justify: "between", align: "center", wrap: true, gap: 4 },
-      [
-        heading(ui, labels[key]),
-        ui.button({
-          text: "Hide",
-          variant: "ghost",
-          onPress: () => dispatch(key),
-        }),
-      ],
-    ),
-    values.length < 2
-      ? caption(ui, "Waiting for more readings…", "text-strong")
-      : ui.col({ w: "full", gap: 4 }, [
-          ui.canvas(
-            {
-              key: "chart-zoom",
-              w: "full",
-              ...(wheel
-                ? {
-                    onScroll: (event) =>
-                      wheel(event, (inward) => zoom(inward ? closer : wider)),
-                  }
-                : {}),
-            },
-            [
-              ui.chart({
-                kind: "line",
+  return ui.col(
+    {
+      key: "chart-" + key,
+      w: "full",
+      gap: 5,
+      pad: 8,
+      radius: 6,
+      fill: "surface-2",
+    },
+    [
+      ui.row(
+        { w: "full", justify: "between", align: "center", wrap: true, gap: 4 },
+        [
+          heading(ui, labels[key]),
+          ui.button({
+            text: "Hide",
+            variant: "ghost",
+            onPress: () => dispatch(key),
+          }),
+        ],
+      ),
+      values.length < 2
+        ? caption(ui, "Waiting for more readings…", "text-strong")
+        : ui.col({ w: "full", gap: 4 }, [
+            ui.canvas(
+              {
+                key: "chart-zoom",
                 w: "full",
-                height: 100,
-                range: [0, ceiling],
-                series: [{ name: labels[key], values, color: "accent" }],
-              }),
-            ],
-          ),
-          caption(
-            ui,
-            "Min " +
-              formatReading(key, Math.min(...values)) +
-              " · Max " +
-              formatReading(key, Math.max(...values)),
-            "text-strong",
-          ),
-          ui.row(
-            {
-              w: "full",
-              justify: "between",
-              align: "center",
-              wrap: true,
-              gap: 4,
-            },
-            [
-              caption(
-                ui,
-                limit === historySize
-                  ? readings.length + " readings"
-                  : "Last " + values.length + " of " + readings.length,
-                "text-strong",
-              ),
-              ui.row({ align: "center", gap: 4 }, [
-                zoomButton("zoom-out", "−", "Zoom out horizontally", wider),
-                zoomButton("zoom-in", "+", "Zoom in horizontally", closer),
-                zoomButton("zoom-all", "All", "Show all readings", historySize),
-              ]),
-            ],
-          ),
-        ]),
-  ]);
+                ...(wheel
+                  ? {
+                      onScroll: (event) =>
+                        wheel(event, (inward) => zoom(inward ? closer : wider)),
+                    }
+                  : {}),
+              },
+              [
+                ui.chart({
+                  kind: "line",
+                  w: "full",
+                  height: 100,
+                  range: [0, ceiling],
+                  series: [{ name: labels[key], values, color: "accent" }],
+                }),
+              ],
+            ),
+            caption(
+              ui,
+              "Min " +
+                formatReading(key, Math.min(...values)) +
+                " · Max " +
+                formatReading(key, Math.max(...values)),
+              "text-strong",
+            ),
+            ui.row(
+              {
+                w: "full",
+                justify: "between",
+                align: "center",
+                wrap: true,
+                gap: 4,
+              },
+              [
+                caption(
+                  ui,
+                  limit === historySize
+                    ? readings.length + " readings"
+                    : "Last " + values.length + " of " + readings.length,
+                  "text-strong",
+                ),
+                ui.row({ align: "center", gap: 4 }, [
+                  zoomButton("zoom-out", "−", "Zoom out horizontally", wider),
+                  zoomButton("zoom-in", "+", "Zoom in horizontally", closer),
+                  zoomButton(
+                    "zoom-all",
+                    "All",
+                    "Show all readings",
+                    historySize,
+                  ),
+                ]),
+              ],
+            ),
+          ]),
+    ],
+  );
 }
 
 function sessionCard(
@@ -169,6 +185,7 @@ function sessionCard(
   const percent = d.utilizationPercent;
   const { text, tone, color } = pressures[d.pressure];
   const estimate = row.measurement?.confidence === "approximate";
+  const open = (key: Metric) => state.charts?.includes(key) === true;
   return ui.frame(card, [
     ui.row({ w: "full", align: "center", gap: 8 }, [
       ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, [
@@ -232,7 +249,7 @@ function sessionCard(
         ]),
       ],
     ),
-    state.chart === "context" && history(ui, state, dispatch, wheel),
+    open("context") && history(ui, state, "context", dispatch, wheel),
     d.compaction &&
       caption(
         ui,
@@ -274,7 +291,7 @@ function sessionCard(
               key: stat.key,
               onPress: () => dispatch(stat.key),
               hover: "surface-hover",
-              border: state.chart === stat.key ? "accent" : "border-weak",
+              border: open(stat.key) ? "accent" : "border-weak",
               radius: 6,
               pad: 8,
               gap: 3,
@@ -289,7 +306,7 @@ function sessionCard(
                   wrap: true,
                   shrink: true,
                 }),
-                ui.text(state.chart === stat.key ? "▴" : "▾", {
+                ui.text(open(stat.key) ? "▴" : "▾", {
                   size: 11,
                   color: "accent",
                 }),
@@ -309,9 +326,9 @@ function sessionCard(
           ),
         ),
     ),
-    state.chart &&
-      state.chart !== "context" &&
-      history(ui, state, dispatch, wheel),
+    ...performanceKeys
+      .filter(open)
+      .map((key) => history(ui, state, key, dispatch, wheel)),
     state.expanded &&
       row.performance &&
       ui.col({ w: "full", gap: 4 }, [

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Keep multiple Desktop metric charts open at once. Each chart toggles, hides and zooms independently while sharing the session history.
+
 ## 0.8.1 — 2026-12-24
 
 - Simplify the Desktop panel with compact token counts and durations. Show the Guard mode in the header and hide idle compaction and session IDs.

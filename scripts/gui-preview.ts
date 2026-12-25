@@ -112,16 +112,26 @@ if (familyPanel.view(selection)?.family?.length !== members.length)
   throw new Error("Incomplete Desktop family preview");
 const chart: NonNullable<State> = {
   ...measured(46200),
-  chart: "liveTps",
+  charts: ["liveTps"],
   samples: [12, 19, 32, 36, 32, 30, 35, 38, 31, 40, 39, 43.5].map(
     (liveTps) => ({ liveTps }),
   ),
+};
+const multipleCharts: NonNullable<State> = {
+  ...measured(46200),
+  charts: ["context", "liveTps", "ttftMs"],
+  samples: [12, 14, 18, 17, 21, 24, 23, 26].map((liveTps, i) => ({
+    context: 6 + i,
+    liveTps,
+    ttftMs: 900 + i * 40,
+  })),
 };
 const cases: Record<string, State> = {
   family: familyPanel.view(selection),
   normal: measured(73262),
   performance: { ...measured(46200), expanded: true },
   chart,
+  multiple: multipleCharts,
   zoomed: { ...chart, chartLimits: { liveTps: 4 } },
   near: measured(93500),
   crossed: {

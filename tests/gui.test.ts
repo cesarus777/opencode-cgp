@@ -252,6 +252,48 @@ test("Desktop keeps 60 refreshes, excludes stale context and resets on model or 
   expect(panel.view(selection)?.samples).toHaveLength(1);
 });
 
+test("Desktop keeps several charts open with independent zoom and drops hidden detail charts on collapse", async () => {
+  const panel = new Panel(
+    async () => success(snapshot()),
+    () => {},
+  );
+  await panel.refresh(selection);
+  for (const key of ["liveTps", "ttftMs", "context"] as const)
+    panel.dispatch(selection, key);
+  expect(panel.view(selection)?.charts).toEqual([
+    "liveTps",
+    "ttftMs",
+    "context",
+  ]);
+  panel.dispatch(selection, { chart: "liveTps", limit: 30 });
+  panel.dispatch(selection, { chart: "ttftMs", limit: 8 });
+  panel.dispatch(selection, { chart: "context", limit: 4 });
+  expect(panel.view(selection)?.chartLimits).toEqual({
+    liveTps: 30,
+    ttftMs: 8,
+    context: 4,
+  });
+  panel.dispatch(selection, "ttftMs");
+  expect(panel.view(selection)?.charts).toEqual(["liveTps", "context"]);
+  panel.dispatch(selection, { chart: "ttftMs", limit: 2 });
+  expect(panel.view(selection)?.chartLimits?.ttftMs).toBe(8);
+  panel.dispatch(selection, "ttftMs");
+  panel.dispatch(selection, "performance");
+  panel.dispatch(selection, "averageModelTps");
+  expect(panel.view(selection)?.charts).toContain("averageModelTps");
+  panel.dispatch(selection, "performance");
+  expect(panel.view(selection)?.charts?.sort()).toEqual([
+    "context",
+    "liveTps",
+    "ttftMs",
+  ]);
+  expect(panel.view(selection)?.chartLimits).toEqual({
+    liveTps: 30,
+    ttftMs: 8,
+    context: 4,
+  });
+});
+
 test("Desktop shortens counts and durations without changing the context percentage", () => {
   const row = snapshot().upserts[0]!;
   const d = details(
